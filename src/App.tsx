@@ -441,6 +441,7 @@ export default function App() {
         <ShopModal
           profile={profile}
           isGuest={isGuest}
+          forcedLandscape={forcedLandscape}
           onClose={() => setShowShop(false)}
           onOpenAuth={() => {
             setShowShop(false);
