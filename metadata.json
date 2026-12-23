@@ -1,0 +1,6 @@
+{
+  "name": "دژ سایه‌ها",
+  "description": "بازی اکشن سیاه‌چال پیکسلی دوبعدی با گرافیک کلاسیک، سه قهرمان قابل انتخاب، طبقات تصادفی، غول‌آخر و سیستم مبارزه سریع.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

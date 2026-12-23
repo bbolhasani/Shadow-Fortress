@@ -1,0 +1,247 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { generateFloor, isSolidTile } from './levelGen';
+import { mapJoystickDelta } from './mobile';
+import {
+  applyPlayerDamage,
+  calculateAttackDamage,
+  calculateFloorClearBonuses,
+  calculateRunRank,
+  calculateScoreGain,
+  clampDt,
+  getComboMultiplier,
+  getMaxConcurrentAttackTokens,
+  getNextWeaponUpgrade,
+  isPointInArc,
+  recordHighScore,
+  resolveTileCollision,
+  shouldUnlockExitDoor,
+} from './rules';
+import { WORLD_TILE } from './types';
+
+test('clampDt caps spikes and rejects invalid values', () => {
+  assert.equal(clampDt(0.016), 0.016);
+  assert.equal(clampDt(0.25), 0.05);
+  assert.equal(clampDt(-1), 0);
+  assert.equal(clampDt(Number.NaN), 0);
+});
+
+test('all 10 generated floors have safe open player spawn and reachable exit door', () => {
+  for (let f = 1; f <= 10; f++) {
+    const floor = generateFloor(f);
+    const sx = Math.floor(floor.playerSpawn.x / WORLD_TILE);
+    const sy = Math.floor(floor.playerSpawn.y / WORLD_TILE);
+
+    // Player spawn tile itself and immediate neighbors must be walkable
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const tile = floor.tiles[(sy + dy) * floor.width + (sx + dx)];
+        assert.equal(
+          isSolidTile(tile),
+          false,
+          `Floor ${f} spawn neighborhood (${sx + dx},${sy + dy}) was solid (${tile})`
+        );
+      }
+    }
+
+    // Double exit door tiles exist and tile directly below is open
+    assert.equal(floor.tiles[floor.exitDoorTile.ty * floor.width + floor.exitDoorTile.tx], 'wall_door_closed_l');
+    assert.equal(floor.tiles[floor.exitDoorTile.ty * floor.width + floor.exitDoorTile.tx + 1], 'wall_door_closed_r');
+    assert.equal(
+      isSolidTile(floor.tiles[(floor.exitDoorTile.ty + 1) * floor.width + floor.exitDoorTile.tx]),
+      false
+    );
+
+    // BFS flood-fill confirms player can reach directly in front of exit door
+    const startKey = `${sx},${sy}`;
+    const targetKey = `${floor.exitDoorTile.tx},${floor.exitDoorTile.ty + 1}`;
+    const visited = new Set<string>([startKey]);
+    const queue: [number, number][] = [[sx, sy]];
+    while (queue.length > 0) {
+      const [cx, cy] = queue.shift()!;
+      for (const [nx, ny] of [
+        [cx + 1, cy],
+        [cx - 1, cy],
+        [cx, cy + 1],
+        [cx, cy - 1],
+      ]) {
+        if (nx < 0 || ny < 0 || nx >= floor.width || ny >= floor.height) continue;
+        const k = `${nx},${ny}`;
+        if (visited.has(k)) continue;
+        if (isSolidTile(floor.tiles[ny * floor.width + nx])) continue;
+        visited.add(k);
+        queue.push([nx, ny]);
+      }
+    }
+    assert.equal(visited.has(targetKey), true, `Floor ${f} exit door is unreachable from player spawn`);
+
+    // Enemies never spawn on solid tiles or right on top of the player
+    for (const sp of floor.enemySpawns) {
+      const ex = Math.floor(sp.x / WORLD_TILE);
+      const ey = Math.floor(sp.y / WORLD_TILE);
+      assert.equal(isSolidTile(floor.tiles[ey * floor.width + ex]), false, `Enemy spawned in wall on floor ${f}`);
+      const dist = Math.hypot(sp.x - floor.playerSpawn.x, sp.y - floor.playerSpawn.y);
+      assert.equal(dist >= 4 * WORLD_TILE, true, `Enemy spawned too close to player on floor ${f}: ${dist}`);
+    }
+  }
+});
+
+test('resolveTileCollision pushes entity out of solid walls', () => {
+  const floor = generateFloor(1);
+  // Force player inside a wall tile (top-left earth tile)
+  const res = resolveTileCollision(floor, WORLD_TILE * 1.5, WORLD_TILE * 1.5, 6);
+  assert.equal(res.hitWall, true);
+
+  // Open spawn position stays completely unobstructed
+  const spawnRes = resolveTileCollision(floor, floor.playerSpawn.x, floor.playerSpawn.y, 6);
+  assert.equal(spawnRes.hitWall, false);
+  assert.equal(spawnRes.x, floor.playerSpawn.x);
+  assert.equal(spawnRes.y, floor.playerSpawn.y);
+});
+
+test('isPointInArc respects range and facing angle', () => {
+  assert.equal(isPointInArc(0, 0, 0, Math.PI / 2, 32, 20, 0, 5), true);
+  assert.equal(isPointInArc(0, 0, 0, Math.PI / 2, 32, -20, 0, 5), false);
+  assert.equal(isPointInArc(0, 0, 0, Math.PI / 2, 32, 60, 0, 5), false);
+  assert.equal(isPointInArc(0, 0, Math.PI, Math.PI / 2, 32, -20, 0, 5), true);
+});
+
+test('applyPlayerDamage absorbs shield first and reaches defeat at 0 HP', () => {
+  const absorbed = applyPlayerDamage(4, 2, 1);
+  assert.equal(absorbed.nextHp, 4);
+  assert.equal(absorbed.nextShield, 1);
+  assert.equal(absorbed.defeated, false);
+
+  const overflow = applyPlayerDamage(3, 1, 2);
+  assert.equal(overflow.nextHp, 2);
+  assert.equal(overflow.nextShield, 0);
+  assert.equal(overflow.hpLost, 1);
+  assert.equal(overflow.defeated, false);
+
+  const lethal = applyPlayerDamage(2, 0, 3);
+  assert.equal(lethal.nextHp, 0);
+  assert.equal(lethal.defeated, true);
+});
+
+test('damage scaling, weapon upgrades, attack tokens, and exit unlock behave properly', () => {
+  const normal = calculateAttackDamage(20, 0, 0.2);
+  assert.equal(normal.isCrit, false);
+  assert.equal(normal.damage, 20);
+
+  const crit = calculateAttackDamage(20, 5, 0.95);
+  assert.equal(crit.isCrit, true);
+  assert.equal(crit.damage > 30, true);
+
+  assert.equal(getNextWeaponUpgrade('knight', 'sword'), 'broadsword');
+  assert.equal(getNextWeaponUpgrade('knight', 'broadsword'), 'flame_sword');
+  assert.equal(getNextWeaponUpgrade('viking', 'battle_axe'), 'great_axe');
+  assert.equal(getNextWeaponUpgrade('wizard', 'wizard_staff'), 'frost_staff');
+
+  assert.equal(shouldUnlockExitDoor(3), false);
+  assert.equal(shouldUnlockExitDoor(0), true);
+  assert.equal(getMaxConcurrentAttackTokens(1), 2);
+  assert.equal(getMaxConcurrentAttackTokens(5), 4);
+  assert.equal(calculateScoreGain(100, 5, 3) > 100, true);
+});
+
+test('combo multiplier caps at 3.0 and floor clear bonuses reward flawless fast treasure runs', () => {
+  assert.equal(getComboMultiplier(0), 1);
+  assert.equal(getComboMultiplier(1), 1);
+  assert.equal(getComboMultiplier(6), 1.5);
+  assert.equal(getComboMultiplier(50), 3);
+
+  const perfect = calculateFloorClearBonuses({
+    floorNumber: 2,
+    floorElapsedSeconds: 20,
+    floorDamageTaken: 0,
+    openedChests: 2,
+    totalChests: 2,
+  });
+  assert.equal(perfect.baseClear, 300);
+  assert.equal(perfect.noDamageBonus, 600);
+  assert.equal(perfect.treasureBonus, 150);
+  assert.equal(perfect.speedBonus > 0, true);
+  assert.equal(perfect.total, perfect.baseClear + perfect.noDamageBonus + perfect.speedBonus + perfect.treasureBonus);
+
+  const bruised = calculateFloorClearBonuses({
+    floorNumber: 2,
+    floorElapsedSeconds: 120,
+    floorDamageTaken: 2,
+    openedChests: 0,
+    totalChests: 2,
+  });
+  assert.equal(bruised.noDamageBonus, 0);
+  assert.equal(bruised.treasureBonus, 0);
+  assert.equal(bruised.speedBonus, 0);
+});
+
+test('run rank grading and top-5 high score sorting preserve highest records', () => {
+  assert.equal(
+    calculateRunRank({ score: 9800, victory: true, floorsCleared: 10, maxFloors: 10, damageTaken: 2 }),
+    'S'
+  );
+  assert.equal(
+    calculateRunRank({ score: 5800, victory: false, floorsCleared: 6, maxFloors: 10, damageTaken: 5 }),
+    'A'
+  );
+  assert.equal(
+    calculateRunRank({ score: 3000, victory: false, floorsCleared: 5, maxFloors: 10, damageTaken: 5 }),
+    'B'
+  );
+  assert.equal(
+    calculateRunRank({ score: 1100, victory: false, floorsCleared: 2, maxFloors: 10, damageTaken: 5 }),
+    'C'
+  );
+  assert.equal(
+    calculateRunRank({ score: 180, victory: false, floorsCleared: 0, maxFloors: 10, damageTaken: 5 }),
+    'D'
+  );
+
+  const seed = [
+    { score: 500, rank: 'C' as const, heroId: 'knight' as const, floor: 1, kills: 5, victory: false, dateIso: '2026-12-01' },
+    { score: 1200, rank: 'B' as const, heroId: 'wizard' as const, floor: 2, kills: 12, victory: false, dateIso: '2026-12-02' },
+    { score: 300, rank: 'D' as const, heroId: 'viking' as const, floor: 1, kills: 2, victory: false, dateIso: '2026-12-03' },
+    { score: 800, rank: 'C' as const, heroId: 'knight' as const, floor: 2, kills: 8, victory: false, dateIso: '2026-12-04' },
+    { score: 1500, rank: 'B' as const, heroId: 'knight' as const, floor: 3, kills: 18, victory: false, dateIso: '2026-12-05' },
+  ];
+  const res = recordHighScore(seed, {
+    score: 2600,
+    rank: 'B',
+    heroId: 'wizard',
+    floor: 4,
+    kills: 28,
+    victory: false,
+    dateIso: '2026-12-06',
+  });
+  assert.equal(res.isNewRecord, true);
+  assert.equal(res.list.length, 5);
+  assert.equal(res.list[0].score, 2600);
+  assert.equal(res.list[4].score, 500);
+});
+
+test('mapJoystickDelta handles deadzone, clamping, and 90deg forced-landscape rotation', () => {
+  // Deadzone suppresses tiny thumb jitter
+  const jitter = mapJoystickDelta(2, 1, false, 46, 0.12);
+  assert.equal(jitter.x, 0);
+  assert.equal(jitter.y, 0);
+
+  // Normal right drag moves +X
+  const right = mapJoystickDelta(46, 0, false, 46);
+  assert.ok(right.x > 0.99);
+  assert.ok(Math.abs(right.y) < 0.01);
+
+  // Clamping caps knob offset inside maxRadius
+  const far = mapJoystickDelta(200, 0, false, 46);
+  assert.equal(Math.round(far.knobX), 46);
+  assert.equal(far.knobY, 0);
+
+  // Rotated +90deg clockwise stage: screen-down moves game +X (right), screen-left moves game +Y (down)
+  const rotRight = mapJoystickDelta(0, 46, true, 46);
+  assert.ok(rotRight.x > 0.99);
+  assert.ok(Math.abs(rotRight.y) < 0.01);
+
+  const rotDown = mapJoystickDelta(-46, 0, true, 46);
+  assert.ok(Math.abs(rotDown.x) < 0.01);
+  assert.ok(rotDown.y > 0.99);
+});
+
