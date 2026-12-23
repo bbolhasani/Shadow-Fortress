@@ -271,4 +271,80 @@ test('computeRunLoadout applies hero perks, permanent upgrades, and consumes bou
   assert.equal(getNextWeaponUpgrade('sorceress', 'frost_staff'), 'frost_staff');
 });
 
+test('accountService falls back to local storage on static hosts (404 HTML) and surfaces JSON errors', async () => {
+  const {
+    buyHeroOnAccount,
+    isOfflineStorageMode,
+    loginAccount,
+    logoutAccount,
+    registerAccount,
+    resetAccountServiceForTests,
+  } = await import('./accountService');
 
+  const store = new Map<string, string>();
+  const origStorage = (globalThis as { localStorage?: unknown }).localStorage;
+  const origFetch = globalThis.fetch;
+
+  (globalThis as { localStorage: Storage }).localStorage = {
+    get length() {
+      return store.size;
+    },
+    clear() {
+      store.clear();
+    },
+    getItem(k: string) {
+      return store.get(k) ?? null;
+    },
+    key(i: number) {
+      return Array.from(store.keys())[i] ?? null;
+    },
+    removeItem(k: string) {
+      store.delete(k);
+    },
+    setItem(k: string, v: string) {
+      store.set(k, v);
+    },
+  };
+
+  try {
+    resetAccountServiceForTests();
+    // 1) Simulate real backend returning 409 JSON error -> must NOT mask real error
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ error: 'این نام کاربری قبلاً ثبت شده است.' }), {
+        status: 409,
+        headers: { 'content-type': 'application/json' },
+      })) as typeof fetch;
+
+    await assert.rejects(() => registerAccount('aria', '1234'), /قبلاً ثبت شده/);
+    assert.equal(isOfflineStorageMode(), false);
+
+    // 2) Simulate GitHub Pages / static host returning 404 HTML -> must seamlessly fall back to offline storage
+    globalThis.fetch = (async () =>
+      new Response('<!doctype html><html>404 Not Found</html>', {
+        status: 404,
+        headers: { 'content-type': 'text/html' },
+      })) as typeof fetch;
+
+    const reg = await registerAccount('aria', '1234');
+    assert.equal(reg.offline, true);
+    assert.equal(reg.profile.username, 'aria');
+    assert.equal(reg.profile.walletCoins, 60);
+    assert.equal(isOfflineStorageMode(), true);
+
+    await logoutAccount();
+    const log = await loginAccount('aria', '1234');
+    assert.equal(log.offline, true);
+    assert.equal(log.profile.username, 'aria');
+
+    // Buying with insufficient coins throws clean Persian message, not server error
+    await assert.rejects(() => buyHeroOnAccount('scout'), /سکه کافی ندارید/);
+  } finally {
+    resetAccountServiceForTests();
+    globalThis.fetch = origFetch;
+    if (origStorage === undefined) {
+      delete (globalThis as { localStorage?: unknown }).localStorage;
+    } else {
+      (globalThis as { localStorage: unknown }).localStorage = origStorage;
+    }
+  }
+});

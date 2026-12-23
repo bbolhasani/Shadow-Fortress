@@ -24,11 +24,29 @@ interface OfflineStoredUser {
   profile: UserProfile;
 }
 
-function isFileProtocol(): boolean {
-  return typeof window !== 'undefined' && window.location.protocol === 'file:';
+class BackendUnavailableError extends Error {
+  constructor() {
+    super('BACKEND_UNAVAILABLE');
+    this.name = 'BackendUnavailableError';
+  }
 }
 
-// Simple deterministic local hash ONLY for standalone offline file:// demo fallback
+function isFileProtocol(): boolean {
+  return typeof window !== 'undefined' && window.location?.protocol === 'file:';
+}
+
+function getStorage(): Storage | null {
+  try {
+    if (typeof globalThis !== 'undefined' && 'localStorage' in globalThis && globalThis.localStorage) {
+      return globalThis.localStorage;
+    }
+  } catch {
+    // ignore storage access errors
+  }
+  return null;
+}
+
+// Simple deterministic local hash ONLY for standalone offline/static-host fallback
 function simpleOfflineHash(input: string): string {
   let h1 = 0xdeadbeef ^ input.length;
   let h2 = 0x41c6ce57 ^ input.length;
@@ -44,7 +62,8 @@ function simpleOfflineHash(input: string): string {
 
 function loadOfflineUsers(): Record<string, OfflineStoredUser> {
   try {
-    const raw = localStorage.getItem(OFFLINE_USERS_KEY);
+    const storage = getStorage();
+    const raw = storage?.getItem(OFFLINE_USERS_KEY);
     if (!raw) return {};
     return JSON.parse(raw) as Record<string, OfflineStoredUser>;
   } catch {
@@ -54,10 +73,35 @@ function loadOfflineUsers(): Record<string, OfflineStoredUser> {
 
 function saveOfflineUsers(users: Record<string, OfflineStoredUser>): void {
   try {
-    localStorage.setItem(OFFLINE_USERS_KEY, JSON.stringify(users));
+    const storage = getStorage();
+    storage?.setItem(OFFLINE_USERS_KEY, JSON.stringify(users));
   } catch {
     // ignore storage quota errors
   }
+}
+
+function registerOffline(username: string, password: string): { profile: UserProfile; offline: boolean } {
+  offlineMode = true;
+  const users = loadOfflineUsers();
+  const key = username.toLowerCase();
+  if (users[key]) throw new Error('این نام کاربری قبلاً ثبت شده است.');
+  const profile = createDefaultUserProfile(username);
+  users[key] = { usernameNormalized: key, passHash: simpleOfflineHash(password), profile };
+  saveOfflineUsers(users);
+  sessionToken = `offline:${key}`;
+  return { profile, offline: true };
+}
+
+function loginOffline(username: string, password: string): { profile: UserProfile; offline: boolean } {
+  offlineMode = true;
+  const users = loadOfflineUsers();
+  const key = username.toLowerCase();
+  const found = users[key];
+  if (!found || found.passHash !== simpleOfflineHash(password)) {
+    throw new Error('نام کاربری یا رمز عبور اشتباه است.');
+  }
+  sessionToken = `offline:${key}`;
+  return { profile: found.profile, offline: true };
 }
 
 async function apiRequest<T>(
@@ -70,15 +114,42 @@ async function apiRequest<T>(
   if (sessionToken) {
     headers.Authorization = `Bearer ${sessionToken}`;
   }
-  const res = await fetch(path, {
-    method: options.method ?? 'GET',
-    headers,
-    body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(typeof data?.error === 'string' ? data.error : 'خطا در ارتباط با سرور');
+
+  let res: Response;
+  try {
+    res = await fetch(path, {
+      method: options.method ?? 'GET',
+      headers,
+      body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+    });
+  } catch {
+    throw new BackendUnavailableError();
   }
+
+  const contentType = res.headers.get('content-type') ?? '';
+  const isJson = contentType.toLowerCase().includes('application/json');
+
+  // Static hosts like GitHub Pages return HTML 404/405/200 instead of JSON for /api/* routes
+  if (res.status === 404 || res.status === 405 || res.status === 501 || !isJson) {
+    throw new BackendUnavailableError();
+  }
+
+  const data = await res.json().catch(() => null);
+  if (!data || typeof data !== 'object') {
+    throw new BackendUnavailableError();
+  }
+
+  if (!res.ok) {
+    const errMsg = (data as { error?: unknown }).error;
+    if (typeof errMsg === 'string') {
+      throw new Error(errMsg);
+    }
+    if (res.status >= 500) {
+      throw new Error('خطا در ارتباط با سرور');
+    }
+    throw new BackendUnavailableError();
+  }
+
   return data as T;
 }
 
@@ -88,6 +159,11 @@ export function isOfflineStorageMode(): boolean {
 
 export function hasActiveSession(): boolean {
   return Boolean(sessionToken);
+}
+
+export function resetAccountServiceForTests(): void {
+  sessionToken = null;
+  offlineMode = false;
 }
 
 export async function registerAccount(
@@ -103,23 +179,22 @@ export async function registerAccount(
   }
 
   if (isFileProtocol() || offlineMode) {
-    offlineMode = true;
-    const users = loadOfflineUsers();
-    const key = clean.toLowerCase();
-    if (users[key]) throw new Error('این نام کاربری قبلاً ثبت شده است.');
-    const profile = createDefaultUserProfile(clean);
-    users[key] = { usernameNormalized: key, passHash: simpleOfflineHash(password), profile };
-    saveOfflineUsers(users);
-    sessionToken = `offline:${key}`;
-    return { profile, offline: true };
+    return registerOffline(clean, password);
   }
 
-  const res = await apiRequest<{ token: string; profile: UserProfile }>('/api/auth/register', {
-    method: 'POST',
-    body: { username: clean, password },
-  });
-  sessionToken = res.token;
-  return { profile: res.profile, offline: false };
+  try {
+    const res = await apiRequest<{ token: string; profile: UserProfile }>('/api/auth/register', {
+      method: 'POST',
+      body: { username: clean, password },
+    });
+    sessionToken = res.token;
+    return { profile: res.profile, offline: false };
+  } catch (err) {
+    if (err instanceof BackendUnavailableError) {
+      return registerOffline(clean, password);
+    }
+    throw err;
+  }
 }
 
 export async function loginAccount(
@@ -132,23 +207,22 @@ export async function loginAccount(
   }
 
   if (isFileProtocol() || offlineMode) {
-    offlineMode = true;
-    const users = loadOfflineUsers();
-    const key = clean.toLowerCase();
-    const found = users[key];
-    if (!found || found.passHash !== simpleOfflineHash(password)) {
-      throw new Error('نام کاربری یا رمز عبور اشتباه است.');
-    }
-    sessionToken = `offline:${key}`;
-    return { profile: found.profile, offline: true };
+    return loginOffline(clean, password);
   }
 
-  const res = await apiRequest<{ token: string; profile: UserProfile }>('/api/auth/login', {
-    method: 'POST',
-    body: { username: clean, password },
-  });
-  sessionToken = res.token;
-  return { profile: res.profile, offline: false };
+  try {
+    const res = await apiRequest<{ token: string; profile: UserProfile }>('/api/auth/login', {
+      method: 'POST',
+      body: { username: clean, password },
+    });
+    sessionToken = res.token;
+    return { profile: res.profile, offline: false };
+  } catch (err) {
+    if (err instanceof BackendUnavailableError) {
+      return loginOffline(clean, password);
+    }
+    throw err;
+  }
 }
 
 export async function logoutAccount(): Promise<void> {
@@ -297,24 +371,32 @@ export async function syncRunOnAccount(input: RunSyncInput): Promise<UserProfile
   return res.profile;
 }
 
+function getOfflineLeaderboard(): LeaderboardEntry[] {
+  const users = loadOfflineUsers();
+  return Object.values(users)
+    .filter((u) => u.profile.bestScore > 0)
+    .map((u) => ({
+      username: u.profile.username,
+      bestScore: u.profile.bestScore,
+      heroId: u.profile.selectedHero,
+      totalKills: u.profile.totalKills,
+    }))
+    .sort((a, b) => b.bestScore - a.bestScore)
+    .slice(0, 10);
+}
+
 export async function fetchLeaderboard(): Promise<LeaderboardEntry[]> {
   if (offlineMode || isFileProtocol()) {
-    const users = loadOfflineUsers();
-    return Object.values(users)
-      .filter((u) => u.profile.bestScore > 0)
-      .map((u) => ({
-        username: u.profile.username,
-        bestScore: u.profile.bestScore,
-        heroId: u.profile.selectedHero,
-        totalKills: u.profile.totalKills,
-      }))
-      .sort((a, b) => b.bestScore - a.bestScore)
-      .slice(0, 10);
+    return getOfflineLeaderboard();
   }
   try {
     const res = await apiRequest<{ entries: LeaderboardEntry[] }>('/api/leaderboard');
     return res.entries ?? [];
-  } catch {
+  } catch (err) {
+    if (err instanceof BackendUnavailableError) {
+      offlineMode = true;
+      return getOfflineLeaderboard();
+    }
     return [];
   }
 }

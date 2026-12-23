@@ -315,12 +315,12 @@ export function TitleOverlay({
       {/* Top-5 Hall of Fame Modal */}
       {showRecords && (
         <div
-          className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-[#1f131b]/75 p-4"
+          className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center overflow-y-auto bg-[#1f131b]/75 p-3 touch-pan-y sm:p-4"
           role="dialog"
           aria-modal="true"
           aria-labelledby="records-modal-title"
         >
-          <div className="dungeon-plaque flex w-full max-w-md flex-col gap-4 rounded p-6">
+          <div className="dungeon-plaque flex max-h-full w-full max-w-md flex-col gap-3 overflow-y-auto rounded p-4 touch-pan-y sm:gap-4 sm:p-6">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <Trophy className="h-5 w-5 text-[#feae34]" />
