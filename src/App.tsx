@@ -430,6 +430,7 @@ export default function App() {
       <StatusModal
         hud={hud}
         walletCoins={profile.walletCoins}
+        forcedLandscape={forcedLandscape}
         onResume={handleTogglePause}
         onRestart={handleStart}
         onOpenShop={() => setShowShop(true)}
