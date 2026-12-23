@@ -104,6 +104,97 @@ function loginOffline(username: string, password: string): { profile: UserProfil
   return { profile: found.profile, offline: true };
 }
 
+function selectHeroOffline(heroId: HeroId): UserProfile {
+  const key = sessionToken?.replace('offline:', '') ?? '';
+  const users = loadOfflineUsers();
+  const user = users[key];
+  if (!user) throw new Error('ابتدا وارد حساب شوید.');
+  if (!user.profile.unlockedHeroes.includes(heroId)) throw new Error('این قهرمان هنوز خریداری نشده است.');
+  user.profile.selectedHero = heroId;
+  saveOfflineUsers(users);
+  return { ...user.profile };
+}
+
+function buyHeroOffline(heroId: HeroId): UserProfile {
+  const key = sessionToken?.replace('offline:', '') ?? '';
+  const users = loadOfflineUsers();
+  const user = users[key];
+  if (!user) throw new Error('ابتدا وارد حساب شوید.');
+  const def = HEROES[heroId];
+  if (!user.profile.unlockedHeroes.includes(heroId)) {
+    if (user.profile.walletCoins < def.price) throw new Error('سکه کافی ندارید.');
+    user.profile.walletCoins -= def.price;
+    user.profile.unlockedHeroes.push(heroId);
+  }
+  user.profile.selectedHero = heroId;
+  saveOfflineUsers(users);
+  return { ...user.profile };
+}
+
+function buyItemOffline(itemId: ConsumableId): UserProfile {
+  const key = sessionToken?.replace('offline:', '') ?? '';
+  const users = loadOfflineUsers();
+  const user = users[key];
+  if (!user) throw new Error('ابتدا وارد حساب شوید.');
+  const def = SHOP_CONSUMABLES.find((x) => x.id === itemId);
+  if (!def) throw new Error('آیتم نامعتبر است.');
+  if (user.profile.inventory[itemId] >= def.maxOwned) throw new Error('ظرفیت تکمیل است.');
+  if (user.profile.walletCoins < def.price) throw new Error('سکه کافی ندارید.');
+  user.profile.walletCoins -= def.price;
+  user.profile.inventory[itemId] += 1;
+  saveOfflineUsers(users);
+  return { ...user.profile };
+}
+
+function buyUpgradeOffline(upgradeId: UpgradeId): UserProfile {
+  const key = sessionToken?.replace('offline:', '') ?? '';
+  const users = loadOfflineUsers();
+  const user = users[key];
+  if (!user) throw new Error('ابتدا وارد حساب شوید.');
+  const def = SHOP_UPGRADES.find((x) => x.id === upgradeId);
+  if (!def) throw new Error('ارتقا نامعتبر است.');
+  const lv = user.profile.upgrades[upgradeId];
+  if (lv >= def.maxLevel) throw new Error('در بیشترین سطح است.');
+  const price = def.costs[lv];
+  if (user.profile.walletCoins < price) throw new Error('سکه کافی ندارید.');
+  user.profile.walletCoins -= price;
+  user.profile.upgrades[upgradeId] = lv + 1;
+  saveOfflineUsers(users);
+  return { ...user.profile };
+}
+
+function syncRunOffline(input: RunSyncInput): UserProfile {
+  const key = sessionToken?.replace('offline:', '') ?? '';
+  const users = loadOfflineUsers();
+  const user = users[key];
+  if (!user) throw new Error('ابتدا وارد حساب شوید.');
+  user.profile.walletCoins += Math.max(0, Math.round(input.coinsEarned));
+  for (const item of input.consumedItems ?? []) {
+    if (user.profile.inventory[item] > 0) user.profile.inventory[item] -= 1;
+  }
+  if (input.finishRun) {
+    user.profile.totalRuns += 1;
+    user.profile.totalKills += input.kills;
+    user.profile.bestScore = Math.max(user.profile.bestScore, Math.round(input.score));
+    if (input.score > 0) {
+      const entry: HighScoreEntry = {
+        score: Math.round(input.score),
+        rank: input.rank,
+        heroId: input.heroId,
+        floor: input.floor,
+        kills: input.kills,
+        victory: input.victory,
+        dateIso: new Date().toISOString().slice(0, 10),
+      };
+      user.profile.topScores = [...user.profile.topScores, entry]
+        .sort((a, b) => b.score - a.score)
+        .slice(0, 5);
+    }
+  }
+  saveOfflineUsers(users);
+  return { ...user.profile };
+}
+
 async function apiRequest<T>(
   path: string,
   options: { method?: string; body?: unknown } = {}
@@ -129,8 +220,8 @@ async function apiRequest<T>(
   const contentType = res.headers.get('content-type') ?? '';
   const isJson = contentType.toLowerCase().includes('application/json');
 
-  // Static hosts like GitHub Pages return HTML 404/405/200 instead of JSON for /api/* routes
-  if (res.status === 404 || res.status === 405 || res.status === 501 || !isJson) {
+  // Static hosts / read-only servers / 5xx gateway errors cleanly trigger local persistence fallback
+  if (res.status === 404 || res.status === 405 || res.status === 501 || res.status >= 500 || !isJson) {
     throw new BackendUnavailableError();
   }
 
@@ -143,9 +234,6 @@ async function apiRequest<T>(
     const errMsg = (data as { error?: unknown }).error;
     if (typeof errMsg === 'string') {
       throw new Error(errMsg);
-    }
-    if (res.status >= 500) {
-      throw new Error('خطا در ارتباط با سرور');
     }
     throw new BackendUnavailableError();
   }
@@ -234,89 +322,78 @@ export async function logoutAccount(): Promise<void> {
 
 export async function selectHeroOnAccount(heroId: HeroId): Promise<UserProfile> {
   if (offlineMode || isFileProtocol()) {
-    const key = sessionToken?.replace('offline:', '') ?? '';
-    const users = loadOfflineUsers();
-    const user = users[key];
-    if (!user) throw new Error('ابتدا وارد حساب شوید.');
-    if (!user.profile.unlockedHeroes.includes(heroId)) throw new Error('این قهرمان هنوز خریداری نشده است.');
-    user.profile.selectedHero = heroId;
-    saveOfflineUsers(users);
-    return { ...user.profile };
+    return selectHeroOffline(heroId);
   }
-  const res = await apiRequest<{ profile: UserProfile }>('/api/profile/select-hero', {
-    method: 'POST',
-    body: { heroId },
-  });
-  return res.profile;
+  try {
+    const res = await apiRequest<{ profile: UserProfile }>('/api/profile/select-hero', {
+      method: 'POST',
+      body: { heroId },
+    });
+    return res.profile;
+  } catch (err) {
+    if (err instanceof BackendUnavailableError) {
+      offlineMode = true;
+      return selectHeroOffline(heroId);
+    }
+    throw err;
+  }
 }
 
 export async function buyHeroOnAccount(heroId: HeroId): Promise<UserProfile> {
   if (offlineMode || isFileProtocol()) {
-    const key = sessionToken?.replace('offline:', '') ?? '';
-    const users = loadOfflineUsers();
-    const user = users[key];
-    if (!user) throw new Error('ابتدا وارد حساب شوید.');
-    const def = HEROES[heroId];
-    if (!user.profile.unlockedHeroes.includes(heroId)) {
-      if (user.profile.walletCoins < def.price) throw new Error('سکه کافی ندارید.');
-      user.profile.walletCoins -= def.price;
-      user.profile.unlockedHeroes.push(heroId);
-    }
-    user.profile.selectedHero = heroId;
-    saveOfflineUsers(users);
-    return { ...user.profile };
+    return buyHeroOffline(heroId);
   }
-  const res = await apiRequest<{ profile: UserProfile }>('/api/shop/buy-hero', {
-    method: 'POST',
-    body: { heroId },
-  });
-  return res.profile;
+  try {
+    const res = await apiRequest<{ profile: UserProfile }>('/api/shop/buy-hero', {
+      method: 'POST',
+      body: { heroId },
+    });
+    return res.profile;
+  } catch (err) {
+    if (err instanceof BackendUnavailableError) {
+      offlineMode = true;
+      return buyHeroOffline(heroId);
+    }
+    throw err;
+  }
 }
 
 export async function buyItemOnAccount(itemId: ConsumableId): Promise<UserProfile> {
   if (offlineMode || isFileProtocol()) {
-    const key = sessionToken?.replace('offline:', '') ?? '';
-    const users = loadOfflineUsers();
-    const user = users[key];
-    if (!user) throw new Error('ابتدا وارد حساب شوید.');
-    const def = SHOP_CONSUMABLES.find((x) => x.id === itemId);
-    if (!def) throw new Error('آیتم نامعتبر است.');
-    if (user.profile.inventory[itemId] >= def.maxOwned) throw new Error('ظرفیت تکمیل است.');
-    if (user.profile.walletCoins < def.price) throw new Error('سکه کافی ندارید.');
-    user.profile.walletCoins -= def.price;
-    user.profile.inventory[itemId] += 1;
-    saveOfflineUsers(users);
-    return { ...user.profile };
+    return buyItemOffline(itemId);
   }
-  const res = await apiRequest<{ profile: UserProfile }>('/api/shop/buy-item', {
-    method: 'POST',
-    body: { itemId },
-  });
-  return res.profile;
+  try {
+    const res = await apiRequest<{ profile: UserProfile }>('/api/shop/buy-item', {
+      method: 'POST',
+      body: { itemId },
+    });
+    return res.profile;
+  } catch (err) {
+    if (err instanceof BackendUnavailableError) {
+      offlineMode = true;
+      return buyItemOffline(itemId);
+    }
+    throw err;
+  }
 }
 
 export async function buyUpgradeOnAccount(upgradeId: UpgradeId): Promise<UserProfile> {
   if (offlineMode || isFileProtocol()) {
-    const key = sessionToken?.replace('offline:', '') ?? '';
-    const users = loadOfflineUsers();
-    const user = users[key];
-    if (!user) throw new Error('ابتدا وارد حساب شوید.');
-    const def = SHOP_UPGRADES.find((x) => x.id === upgradeId);
-    if (!def) throw new Error('ارتقا نامعتبر است.');
-    const lv = user.profile.upgrades[upgradeId];
-    if (lv >= def.maxLevel) throw new Error('در بیشترین سطح است.');
-    const price = def.costs[lv];
-    if (user.profile.walletCoins < price) throw new Error('سکه کافی ندارید.');
-    user.profile.walletCoins -= price;
-    user.profile.upgrades[upgradeId] = lv + 1;
-    saveOfflineUsers(users);
-    return { ...user.profile };
+    return buyUpgradeOffline(upgradeId);
   }
-  const res = await apiRequest<{ profile: UserProfile }>('/api/shop/buy-upgrade', {
-    method: 'POST',
-    body: { upgradeId },
-  });
-  return res.profile;
+  try {
+    const res = await apiRequest<{ profile: UserProfile }>('/api/shop/buy-upgrade', {
+      method: 'POST',
+      body: { upgradeId },
+    });
+    return res.profile;
+  } catch (err) {
+    if (err instanceof BackendUnavailableError) {
+      offlineMode = true;
+      return buyUpgradeOffline(upgradeId);
+    }
+    throw err;
+  }
 }
 
 export interface RunSyncInput {
@@ -333,42 +410,21 @@ export interface RunSyncInput {
 
 export async function syncRunOnAccount(input: RunSyncInput): Promise<UserProfile> {
   if (offlineMode || isFileProtocol()) {
-    const key = sessionToken?.replace('offline:', '') ?? '';
-    const users = loadOfflineUsers();
-    const user = users[key];
-    if (!user) throw new Error('ابتدا وارد حساب شوید.');
-    user.profile.walletCoins += Math.max(0, Math.round(input.coinsEarned));
-    for (const item of input.consumedItems ?? []) {
-      if (user.profile.inventory[item] > 0) user.profile.inventory[item] -= 1;
-    }
-    if (input.finishRun) {
-      user.profile.totalRuns += 1;
-      user.profile.totalKills += input.kills;
-      user.profile.bestScore = Math.max(user.profile.bestScore, Math.round(input.score));
-      if (input.score > 0) {
-        const entry: HighScoreEntry = {
-          score: Math.round(input.score),
-          rank: input.rank,
-          heroId: input.heroId,
-          floor: input.floor,
-          kills: input.kills,
-          victory: input.victory,
-          dateIso: new Date().toISOString().slice(0, 10),
-        };
-        user.profile.topScores = [...user.profile.topScores, entry]
-          .sort((a, b) => b.score - a.score)
-          .slice(0, 5);
-      }
-    }
-    saveOfflineUsers(users);
-    return { ...user.profile };
+    return syncRunOffline(input);
   }
-
-  const res = await apiRequest<{ profile: UserProfile }>('/api/profile/sync-run', {
-    method: 'POST',
-    body: input,
-  });
-  return res.profile;
+  try {
+    const res = await apiRequest<{ profile: UserProfile }>('/api/profile/sync-run', {
+      method: 'POST',
+      body: input,
+    });
+    return res.profile;
+  } catch (err) {
+    if (err instanceof BackendUnavailableError) {
+      offlineMode = true;
+      return syncRunOffline(input);
+    }
+    throw err;
+  }
 }
 
 function getOfflineLeaderboard(): LeaderboardEntry[] {

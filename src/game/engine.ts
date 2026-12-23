@@ -378,7 +378,7 @@ export class DungeonEngine {
     this.phase = 'playing';
     this.syncBodyState();
     this.loadFloor(1, false);
-    this.showBanner(`طبقه ۱ — ${this.floor.themeNameFa}`, 2.1);
+    this.showBanner(`طبقه ۱ (${this.floor.layoutNameFa}) — ${this.floor.themeNameFa}`, 2.4);
 
     // Snap camera directly to player spawn
     this.camX = this.px;
@@ -635,13 +635,15 @@ export class DungeonEngine {
     const def = ENEMY_DEFS[kind];
     let maxHp: number;
     if (kind === 'boss') {
-      // Escalating milestone bosses at floors 5, 10, 15, and 20
-      if (this.floorNumber >= 20) maxHp = 1050;
+      // Escalating milestone bosses at floors 5, 10, 15, 20, 25, and 30
+      if (this.floorNumber >= 30) maxHp = 1480;
+      else if (this.floorNumber >= 25) maxHp = 1200;
+      else if (this.floorNumber >= 20) maxHp = 980;
       else if (this.floorNumber >= 15) maxHp = 780;
       else if (this.floorNumber >= 10) maxHp = 580;
       else maxHp = 380;
     } else {
-      const hpScale = 1 + (this.floorNumber - 1) * 0.065;
+      const hpScale = 1 + (this.floorNumber - 1) * 0.048;
       maxHp = Math.round(def.maxHp * hpScale);
     }
     const enemy: EnemyEntity = {
@@ -925,7 +927,10 @@ export class DungeonEngine {
         } else {
           this.loadFloor(nextFloor, false);
           this.pInvuln = Math.max(this.pInvuln, 0.7);
-          this.showBanner(`طبقه ${this.toFaDigits(nextFloor)} — ${this.floor.themeNameFa}`, 2.3);
+          this.showBanner(
+            `طبقه ${this.toFaDigits(nextFloor)} (${this.floor.layoutNameFa}) — ${this.floor.themeNameFa}`,
+            2.5
+          );
         }
       }
       return;
@@ -1766,7 +1771,8 @@ export class DungeonEngine {
         this.projectiles.splice(i, 1);
         continue;
       }
-      if (isSolidTile(this.floor.tiles[ty * this.floor.width + tx])) {
+      const hitTile = this.floor.tiles[ty * this.floor.width + tx];
+      if (hitTile !== 'pit' && isSolidTile(hitTile)) {
         this.spawnBurst(pr.x, pr.y, pr.color, 5, 42, 40);
         this.projectiles.splice(i, 1);
         continue;
@@ -2025,9 +2031,13 @@ export class DungeonEngine {
         this.lastBonusLabel = `بدون آسیب +${this.toFaDigits(bonus.noDamageBonus)}`;
         this.lastBonusTimer = 2.8;
       } else if (this.floorNumber === MAX_FLOORS) {
-        this.showBanner(`پادشاه ابدی سایه‌ها شکست خورد! +${this.toFaDigits(bonus.total)} امتیاز`, 3.8);
+        this.showBanner(`خدایگان دژ سایه‌ها شکست خورد! +${this.toFaDigits(bonus.total)} امتیاز`, 3.8);
+      } else if (this.floorNumber === 25) {
+        this.showBanner('امپراتور خاکستر شکست خورد! دروازه ابدیت باز شد', 3.4);
+      } else if (this.floorNumber === 20) {
+        this.showBanner('پادشاه ابدی سایه‌ها شکست خورد! مسیر تالار نهایی باز شد', 3.4);
       } else if (this.floorNumber === 15) {
-        this.showBanner('فرمانده دژ سیاه شکست خورد! دروازه ابدیت باز شد', 3.4);
+        this.showBanner('فرمانده دژ سیاه شکست خورد! مسیر عمق دژ باز شد', 3.4);
       } else if (this.floorNumber === 10) {
         this.showBanner('ارباب سایه‌ها شکست خورد! مسیر سرداب‌های کهن باز شد', 3.4);
       } else if (this.floorNumber === 5) {
@@ -2177,7 +2187,11 @@ export class DungeonEngine {
       dashReadyRatio: dashRatio,
       muted: this.sound.isMuted(),
       bossNameFa: boss
-        ? this.floorNumber >= 20
+        ? this.floorNumber >= 30
+          ? 'خدایگان دژ سایه‌ها'
+          : this.floorNumber >= 25
+          ? 'امپراتور خاکستر'
+          : this.floorNumber >= 20
           ? 'پادشاه ابدی سایه‌ها'
           : this.floorNumber >= 15
           ? 'فرمانده دژ سیاه'
@@ -2208,8 +2222,15 @@ export class DungeonEngine {
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.imageSmoothingEnabled = false;
 
-    // Warm dark dungeon cavern base backdrop matching tilemap outer earth/void
-    ctx.fillStyle = '#3f2631';
+    // Atmospheric cavern backdrop matched to floor biome style
+    const backdropColors = {
+      sand: '#3f2631',
+      crypt: '#231f38',
+      mine: '#34201c',
+      citadel: '#20263b',
+      abyss: '#2d1523',
+    };
+    ctx.fillStyle = backdropColors[this.floor.floorStyle] ?? '#3f2631';
     ctx.fillRect(0, 0, this.viewW, this.viewH);
 
     // Camera trauma shake
@@ -2297,14 +2318,25 @@ export class DungeonEngine {
     const startY = Math.max(0, Math.floor((this.camY - halfH) / WORLD_TILE));
     const endY = Math.min(f.height - 1, Math.ceil((this.camY + halfH) / WORLD_TILE));
 
+    const floorTintMap = {
+      sand: null,
+      crypt: 'rgba(104, 124, 198, 0.22)',
+      mine: 'rgba(128, 70, 38, 0.2)',
+      citadel: 'rgba(72, 118, 172, 0.2)',
+      abyss: 'rgba(148, 34, 70, 0.24)',
+    } as const;
+    const biomeTint = floorTintMap[f.floorStyle];
+
     for (let y = startY; y <= endY; y++) {
       for (let x = startX; x <= endX; x++) {
         const tile = f.tiles[y * f.width + x];
         const px = x * WORLD_TILE;
         const py = y * WORLD_TILE;
         const hash = ((x * 73856093) ^ (y * 19349663)) >>> 0;
+        let isWalkableSurface = false;
 
         if (tile === 'floor') {
+          isWalkableSurface = true;
           ctx.fillStyle = '#eaa56c';
           ctx.fillRect(px - 0.3, py - 0.3, WORLD_TILE + 0.6, WORLD_TILE + 0.6);
           const coord = FLOOR_VARIANTS[hash % FLOOR_VARIANTS.length];
@@ -2323,16 +2355,23 @@ export class DungeonEngine {
           tile === 'rail_br' ||
           tile === 'floor_hatch'
         ) {
+          isWalkableSurface = true;
           ctx.fillStyle = '#eaa56c';
           ctx.fillRect(px - 0.3, py - 0.3, WORLD_TILE + 0.6, WORLD_TILE + 0.6);
           drawTileSprite(ctx, this.sheet, FLOOR_VARIANTS[0], px, py);
           drawTileSprite(ctx, this.sheet, TILE_SPRITES[tile], px, py);
         } else {
           if (tile === 'floor_pebble' || tile === 'floor_basin') {
+            isWalkableSurface = true;
             ctx.fillStyle = '#eaa56c';
             ctx.fillRect(px - 0.3, py - 0.3, WORLD_TILE + 0.6, WORLD_TILE + 0.6);
           }
           drawTileSprite(ctx, this.sheet, TILE_SPRITES[tile], px, py);
+        }
+
+        if (biomeTint && (isWalkableSurface || tile === 'earth' || tile === 'wall')) {
+          ctx.fillStyle = biomeTint;
+          ctx.fillRect(px, py, WORLD_TILE, WORLD_TILE);
         }
 
         // Subtle ambient occlusion strip immediately beneath northern walls
@@ -2808,6 +2847,8 @@ export class DungeonEngine {
           ctx.fillStyle = '#fee761';
         } else if (t === 'wall_door_closed_l' || t === 'wall_door_closed_r') {
           ctx.fillStyle = '#feae34';
+        } else if (t === 'pit') {
+          ctx.fillStyle = '#1b1422';
         } else if (isSolidTile(t)) {
           ctx.fillStyle = '#52607c';
         } else {

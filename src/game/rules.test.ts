@@ -27,9 +27,19 @@ test('clampDt caps spikes and rejects invalid values', () => {
   assert.equal(clampDt(Number.NaN), 0);
 });
 
-test('all 20 generated floors have safe open player spawn and reachable exit door', () => {
-  for (let f = 1; f <= 20; f++) {
+test('all 30 generated floors have safe open player spawn, reachable exit door, and varied map layouts', () => {
+  const normalLayouts = new Set<string>();
+  const bossLayouts = new Set<string>();
+  const styles = new Set<string>();
+  const dimensions = new Set<string>();
+
+  for (let f = 1; f <= 30; f++) {
     const floor = generateFloor(f);
+    styles.add(floor.floorStyle);
+    dimensions.add(`${floor.width}x${floor.height}`);
+    if (floor.isBossFloor) bossLayouts.add(floor.layoutNameFa);
+    else normalLayouts.add(floor.layoutNameFa);
+
     const sx = Math.floor(floor.playerSpawn.x / WORLD_TILE);
     const sy = Math.floor(floor.playerSpawn.y / WORLD_TILE);
 
@@ -85,6 +95,11 @@ test('all 20 generated floors have safe open player spawn and reachable exit doo
       assert.equal(dist >= 4 * WORLD_TILE, true, `Enemy spawned too close to player on floor ${f}: ${dist}`);
     }
   }
+
+  assert.equal(normalLayouts.size >= 6, true, `Expected >= 6 normal layouts, got ${normalLayouts.size}`);
+  assert.equal(bossLayouts.size >= 3, true, `Expected >= 3 boss layouts, got ${bossLayouts.size}`);
+  assert.equal(styles.size >= 5, true, `Expected 5 biome styles, got ${styles.size}`);
+  assert.equal(dimensions.size >= 4, true, `Expected varied map dimensions, got ${dimensions.size}`);
 });
 
 test('resolveTileCollision pushes entity out of solid walls', () => {
@@ -178,23 +193,23 @@ test('combo multiplier caps at 3.0 and floor clear bonuses reward flawless fast 
 
 test('run rank grading and top-5 high score sorting preserve highest records', () => {
   assert.equal(
-    calculateRunRank({ score: 23500, victory: true, floorsCleared: 20, maxFloors: 20, damageTaken: 4 }),
+    calculateRunRank({ score: 36500, victory: true, floorsCleared: 30, maxFloors: 30, damageTaken: 6 }),
     'S'
   );
   assert.equal(
-    calculateRunRank({ score: 11800, victory: false, floorsCleared: 12, maxFloors: 20, damageTaken: 8 }),
+    calculateRunRank({ score: 19200, victory: false, floorsCleared: 18, maxFloors: 30, damageTaken: 10 }),
     'A'
   );
   assert.equal(
-    calculateRunRank({ score: 5200, victory: false, floorsCleared: 10, maxFloors: 20, damageTaken: 9 }),
+    calculateRunRank({ score: 8500, victory: false, floorsCleared: 13, maxFloors: 30, damageTaken: 9 }),
     'B'
   );
   assert.equal(
-    calculateRunRank({ score: 1500, victory: false, floorsCleared: 3, maxFloors: 20, damageTaken: 5 }),
+    calculateRunRank({ score: 2100, victory: false, floorsCleared: 4, maxFloors: 30, damageTaken: 5 }),
     'C'
   );
   assert.equal(
-    calculateRunRank({ score: 180, victory: false, floorsCleared: 0, maxFloors: 20, damageTaken: 5 }),
+    calculateRunRank({ score: 180, victory: false, floorsCleared: 0, maxFloors: 30, damageTaken: 5 }),
     'D'
   );
 
@@ -338,6 +353,18 @@ test('accountService falls back to local storage on static hosts (404 HTML) and 
 
     // Buying with insufficient coins throws clean Persian message, not server error
     await assert.rejects(() => buyHeroOnAccount('scout'), /سکه کافی ندارید/);
+
+    // 3) Simulate server 500 Internal Error -> must STILL fall back seamlessly instead of failing with server error
+    resetAccountServiceForTests();
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ error: 'INTERNAL_CRASH' }), {
+        status: 500,
+        headers: { 'content-type': 'application/json' },
+      })) as typeof fetch;
+
+    const reg500 = await registerAccount('cyrus', '1234');
+    assert.equal(reg500.offline, true);
+    assert.equal(reg500.profile.username, 'cyrus');
   } finally {
     resetAccountServiceForTests();
     globalThis.fetch = origFetch;

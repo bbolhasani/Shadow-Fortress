@@ -250,10 +250,10 @@ export function calculateRunRank(params: {
   maxFloors: number;
   damageTaken: number;
 }): RunRank {
-  if (params.victory && (params.score >= 22000 || params.damageTaken <= 5)) return 'S';
-  if (params.victory || params.score >= 11000) return 'A';
-  if (params.floorsCleared >= Math.max(5, Math.floor(params.maxFloors * 0.5)) || params.score >= 5000) return 'B';
-  if (params.floorsCleared >= 2 || params.score >= 1200) return 'C';
+  if (params.victory && (params.score >= 35000 || params.damageTaken <= 8)) return 'S';
+  if (params.victory || params.score >= 18000) return 'A';
+  if (params.floorsCleared >= Math.max(8, Math.floor(params.maxFloors * 0.45)) || params.score >= 8000) return 'B';
+  if (params.floorsCleared >= 3 || params.score >= 1800) return 'C';
   return 'D';
 }
 

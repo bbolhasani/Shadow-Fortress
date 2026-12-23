@@ -37,7 +37,11 @@ const DATA_DIR = path.resolve(process.cwd(), 'data');
 const USERS_DIR = path.resolve(DATA_DIR, 'users');
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
-fs.mkdirSync(USERS_DIR, { recursive: true });
+try {
+  fs.mkdirSync(USERS_DIR, { recursive: true });
+} catch {
+  // May be read-only on static/ephemeral hosts; handled on write
+}
 
 // In-memory session map (tokens never written to plaintext disk)
 const sessions = new Map<string, SessionRecord>();
@@ -85,6 +89,7 @@ function readUserRecord(userId: string): StoredUserRecord | null {
 }
 
 function writeUserRecord(record: StoredUserRecord): void {
+  fs.mkdirSync(USERS_DIR, { recursive: true });
   const file = userFilePath(record.id);
   const tmp = path.resolve(USERS_DIR, `${record.id}.${crypto.randomBytes(6).toString('hex')}.tmp`);
   if (!tmp.startsWith(USERS_DIR + path.sep)) {
@@ -216,7 +221,12 @@ async function startServer(): Promise<void> {
       passwordHash,
       profile,
     };
-    writeUserRecord(record);
+    try {
+      writeUserRecord(record);
+    } catch {
+      res.status(503).json({ error: 'STORAGE_UNAVAILABLE' });
+      return;
+    }
 
     const token = createSession(userId);
     res.status(201).json({ token, profile: sanitizeProfile(record.profile) });
@@ -272,7 +282,12 @@ async function startServer(): Promise<void> {
     }
     profile.selectedHero = heroId;
     auth.record.profile = profile;
-    writeUserRecord(auth.record);
+    try {
+      writeUserRecord(auth.record);
+    } catch {
+      res.status(503).json({ error: 'STORAGE_UNAVAILABLE' });
+      return;
+    }
     res.json({ profile });
   });
 
@@ -292,7 +307,12 @@ async function startServer(): Promise<void> {
     if (profile.unlockedHeroes.includes(heroId)) {
       profile.selectedHero = heroId;
       auth.record.profile = profile;
-      writeUserRecord(auth.record);
+      try {
+        writeUserRecord(auth.record);
+      } catch {
+        res.status(503).json({ error: 'STORAGE_UNAVAILABLE' });
+        return;
+      }
       res.json({ profile });
       return;
     }
@@ -304,7 +324,12 @@ async function startServer(): Promise<void> {
     profile.unlockedHeroes.push(heroId);
     profile.selectedHero = heroId;
     auth.record.profile = profile;
-    writeUserRecord(auth.record);
+    try {
+      writeUserRecord(auth.record);
+    } catch {
+      res.status(503).json({ error: 'STORAGE_UNAVAILABLE' });
+      return;
+    }
     res.json({ profile });
   });
 
@@ -333,7 +358,12 @@ async function startServer(): Promise<void> {
     profile.walletCoins -= def.price;
     profile.inventory[itemId] = current + 1;
     auth.record.profile = profile;
-    writeUserRecord(auth.record);
+    try {
+      writeUserRecord(auth.record);
+    } catch {
+      res.status(503).json({ error: 'STORAGE_UNAVAILABLE' });
+      return;
+    }
     res.json({ profile });
   });
 
@@ -363,7 +393,12 @@ async function startServer(): Promise<void> {
     profile.walletCoins -= price;
     profile.upgrades[upgradeId] = currentLv + 1;
     auth.record.profile = profile;
-    writeUserRecord(auth.record);
+    try {
+      writeUserRecord(auth.record);
+    } catch {
+      res.status(503).json({ error: 'STORAGE_UNAVAILABLE' });
+      return;
+    }
     res.json({ profile });
   });
 
@@ -377,7 +412,7 @@ async function startServer(): Promise<void> {
     const coinsEarned = clampInt(body.coinsEarned ?? 0, 0, 5000);
     const score = clampInt(body.score ?? 0, 0, 500000);
     const kills = clampInt(body.kills ?? 0, 0, 500);
-    const floor = clampInt(body.floor ?? 1, 1, 20);
+    const floor = clampInt(body.floor ?? 1, 1, 30);
     const victory = Boolean(body.victory);
     const finishRun = Boolean(body.finishRun);
     const rawHero = body.heroId as HeroId;
@@ -423,7 +458,12 @@ async function startServer(): Promise<void> {
     }
 
     auth.record.profile = profile;
-    writeUserRecord(auth.record);
+    try {
+      writeUserRecord(auth.record);
+    } catch {
+      res.status(503).json({ error: 'STORAGE_UNAVAILABLE' });
+      return;
+    }
     res.json({ profile });
   });
 

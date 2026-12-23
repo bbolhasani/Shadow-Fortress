@@ -280,6 +280,8 @@ export interface FloatingNumber {
   isCrit: boolean;
 }
 
+export type FloorStyle = 'sand' | 'crypt' | 'mine' | 'citadel' | 'abyss';
+
 export interface FloorData {
   floorNumber: number;
   width: number;
@@ -294,6 +296,8 @@ export interface FloorData {
   torchPositions: { x: number; y: number; color: string }[];
   isBossFloor: boolean;
   themeNameFa: string;
+  floorStyle: FloorStyle;
+  layoutNameFa: string;
 }
 
 export type RunRank = 'S' | 'A' | 'B' | 'C' | 'D';
@@ -347,7 +351,7 @@ export interface HudSnapshot {
 }
 
 export const WORLD_TILE = 16;
-export const MAX_FLOORS = 20;
+export const MAX_FLOORS = 30;
 
 export const HERO_ORDER: HeroId[] = [
   'knight',

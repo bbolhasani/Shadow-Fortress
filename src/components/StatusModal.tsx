@@ -115,7 +115,7 @@ export function StatusModal({
       {!isPaused && (
         <p className="max-w-xs text-xs font-medium leading-relaxed text-[#c0cbdc] sm:text-sm">
           {isVictory
-            ? 'پادشاه ابدی سایه‌ها مغلوب شد و دژ سایه‌ها آزاد گردید.'
+            ? 'خدایگان دژ سایه‌ها مغلوب شد و دژ سایه‌ها برای همیشه آزاد گردید.'
             : `تا طبقه ${hud.floor.toLocaleString('fa-IR')} از ${hud.maxFloors.toLocaleString('fa-IR')} پیش رفتید.`}
         </p>
       )}
