@@ -1,10 +1,12 @@
-import { Trophy } from 'lucide-react';
+import { ShoppingBag, Trophy } from 'lucide-react';
 import type { HudSnapshot, RunRank } from '../game/types';
 
 interface StatusModalProps {
   hud: HudSnapshot;
+  walletCoins: number;
   onResume: () => void;
   onRestart: () => void;
+  onOpenShop: () => void;
   onTitle: () => void;
 }
 
@@ -16,7 +18,14 @@ const RANK_STYLE: Record<RunRank, { color: string; labelFa: string }> = {
   D: { color: 'text-[#c0cbdc] border-[#52607c]', labelFa: 'نیاز به تمرین' },
 };
 
-export function StatusModal({ hud, onResume, onRestart, onTitle }: StatusModalProps) {
+export function StatusModal({
+  hud,
+  walletCoins,
+  onResume,
+  onRestart,
+  onOpenShop,
+  onTitle,
+}: StatusModalProps) {
   if (hud.phase !== 'paused' && hud.phase !== 'victory' && hud.phase !== 'gameover') {
     return null;
   }
@@ -84,7 +93,7 @@ export function StatusModal({ hud, onResume, onRestart, onTitle }: StatusModalPr
           {!isPaused && (
             <p className="text-sm font-medium text-[#c0cbdc]">
               {isVictory
-                ? 'ارباب سایه‌ها مغلوب شد و دژ سایه‌ها آزاد گردید.'
+                ? 'پادشاه ابدی سایه‌ها مغلوب شد و دژ سایه‌ها آزاد گردید.'
                 : `تا طبقه ${hud.floor.toLocaleString('fa-IR')} از ${hud.maxFloors.toLocaleString('fa-IR')} پیش رفتید.`}
             </p>
           )}
@@ -113,6 +122,20 @@ export function StatusModal({ hud, onResume, onRestart, onTitle }: StatusModalPr
             </span>
           </div>
         </div>
+
+        {/* Earned coins highlight */}
+        {!isPaused && (
+          <div className="dungeon-hud-plate flex w-full items-center justify-between rounded border-[#feae34]/70 px-4 py-2 text-xs font-bold">
+            <span className="text-[#c0cbdc]">سکه این نوبت:</span>
+            <span className="font-display text-lg tabular-nums text-[#fee761]">
+              +{hud.coins.toLocaleString('fa-IR')}
+            </span>
+            <span className="text-[#c0cbdc]">موجودی کل:</span>
+            <span className="font-display text-lg tabular-nums text-[#52e3a4]">
+              {walletCoins.toLocaleString('fa-IR')}
+            </span>
+          </div>
+        )}
 
         {/* Quiet secondary performance breakdown */}
         {!isPaused && (
@@ -156,7 +179,7 @@ export function StatusModal({ hud, onResume, onRestart, onTitle }: StatusModalPr
           )}
 
           <div className="grid grid-cols-2 gap-3">
-            {isPaused && (
+            {isPaused ? (
               <button
                 type="button"
                 onClick={onRestart}
@@ -164,13 +187,20 @@ export function StatusModal({ hud, onResume, onRestart, onTitle }: StatusModalPr
               >
                 شروع از اول
               </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onOpenShop}
+                className="dungeon-btn-secondary flex w-full cursor-pointer items-center justify-center gap-1.5 rounded py-2.5 text-sm font-bold text-[#fee761]"
+              >
+                <ShoppingBag className="h-4 w-4" />
+                فروشگاه
+              </button>
             )}
             <button
               type="button"
               onClick={onTitle}
-              className={`dungeon-btn-secondary cursor-pointer rounded py-2.5 text-sm font-bold ${
-                isPaused ? 'w-full' : 'col-span-2 w-full'
-              }`}
+              className="dungeon-btn-secondary w-full cursor-pointer rounded py-2.5 text-sm font-bold"
             >
               صفحه اصلی
             </button>

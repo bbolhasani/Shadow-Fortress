@@ -53,6 +53,16 @@ const FLOOR_THEMES_FA: Record<number, string> = {
   8: 'گورستان خاموش',
   9: 'دژ داخلی سایه‌ها',
   10: 'تخت‌گاه ارباب سایه‌ها',
+  11: 'دالان استخوان‌ها',
+  12: 'معدن نفرین‌شده',
+  13: 'انبار باروت',
+  14: 'میدان خونین',
+  15: 'معبد تاریکی مطلق',
+  16: 'راهروی شبح‌ها',
+  17: 'معدن فراموش‌شده',
+  18: 'تالار زرین سقوط‌کرده',
+  19: 'آستانه ابدیت',
+  20: 'تاج‌وتخت پادشاه سایه‌ها',
 };
 
 interface Rect {
@@ -64,7 +74,7 @@ interface Rect {
 
 export function generateFloor(floorNumber: number, seed = 1007 + floorNumber * 7919): FloorData {
   const rng = createRng(seed);
-  const isBossFloor = floorNumber === 5 || floorNumber === 10;
+  const isBossFloor = floorNumber % 5 === 0;
   const width = isBossFloor ? 22 : 28;
   const height = isBossFloor ? 18 : 22;
 
@@ -158,13 +168,25 @@ export function generateFloor(floorNumber: number, seed = 1007 + floorNumber * 7
     });
     markOccupied(width - 6, height - 6);
 
-    // Boss + initial minions (stronger escort on Final Floor 10!)
+    // Boss + initial minions (escalating escort across milestone floors 5, 10, 15, 20)
     enemySpawns.push({
       kind: 'boss',
       x: (width / 2) * WORLD_TILE,
       y: 7.5 * WORLD_TILE,
     });
-    if (floorNumber >= 10) {
+    if (floorNumber >= 20) {
+      enemySpawns.push({ kind: 'cyclops', x: 6.5 * WORLD_TILE, y: 8.5 * WORLD_TILE });
+      enemySpawns.push({ kind: 'cyclops', x: (width - 6.5) * WORLD_TILE, y: 8.5 * WORLD_TILE });
+      enemySpawns.push({ kind: 'ghost', x: 8 * WORLD_TILE, y: 5.8 * WORLD_TILE });
+      enemySpawns.push({ kind: 'ghost', x: (width - 8) * WORLD_TILE, y: 5.8 * WORLD_TILE });
+      enemySpawns.push({ kind: 'bat', x: 5.5 * WORLD_TILE, y: 6.2 * WORLD_TILE });
+      enemySpawns.push({ kind: 'bat', x: (width - 5.5) * WORLD_TILE, y: 6.2 * WORLD_TILE });
+    } else if (floorNumber >= 15) {
+      enemySpawns.push({ kind: 'cyclops', x: 6.5 * WORLD_TILE, y: 8.5 * WORLD_TILE });
+      enemySpawns.push({ kind: 'ghost', x: (width - 6.5) * WORLD_TILE, y: 8.5 * WORLD_TILE });
+      enemySpawns.push({ kind: 'crab', x: 8.5 * WORLD_TILE, y: 6 * WORLD_TILE });
+      enemySpawns.push({ kind: 'bat', x: (width - 8.5) * WORLD_TILE, y: 6 * WORLD_TILE });
+    } else if (floorNumber >= 10) {
       enemySpawns.push({ kind: 'ghost', x: 6.5 * WORLD_TILE, y: 8.5 * WORLD_TILE });
       enemySpawns.push({ kind: 'ghost', x: (width - 6.5) * WORLD_TILE, y: 8.5 * WORLD_TILE });
       enemySpawns.push({ kind: 'bat', x: 8 * WORLD_TILE, y: 6 * WORLD_TILE });
@@ -200,8 +222,8 @@ export function generateFloor(floorNumber: number, seed = 1007 + floorNumber * 7
     playerSpawnTile = { x: 14, y: 17 };
     exitDoorTile = { tx: 13, ty: 2 };
 
-    // Decorative floor rails on Mine floors (Floor 3 & 7)
-    if (floorNumber === 3 || floorNumber === 7) {
+    // Decorative floor rails on Mine floors (Floor 3, 7, 12, 17)
+    if (floorNumber === 3 || floorNumber === 7 || floorNumber === 12 || floorNumber === 17) {
       setTile(4, 9, 'rail_tl');
       setTile(5, 9, 'rail_tr');
       setTile(4, 10, 'rail_v');
@@ -247,8 +269,8 @@ export function generateFloor(floorNumber: number, seed = 1007 + floorNumber * 7
       }
     }
 
-    // Gravestones in crypt floors (Floor 2 & 8)
-    if (floorNumber === 2 || floorNumber === 8) {
+    // Gravestones in crypt floors (Floor 2, 8, 11, 16)
+    if (floorNumber === 2 || floorNumber === 8 || floorNumber === 11 || floorNumber === 16) {
       const graves: [number, number, PropKind][] = [
         [4, 11, 'gravestone'],
         [5, 14, 'cross'],
@@ -341,7 +363,11 @@ export function generateFloor(floorNumber: number, seed = 1007 + floorNumber * 7
 
     // Treasure chests (west & east wings — guaranteed reward + occasional mimic on Floor 2+)
     const chestSpots: [number, number][] =
-      floorNumber >= 9
+      floorNumber === 9 ||
+      floorNumber === 13 ||
+      floorNumber === 14 ||
+      floorNumber === 18 ||
+      floorNumber === 19
         ? [
             [3, 10],
             [23, 10],
@@ -362,7 +388,11 @@ export function generateFloor(floorNumber: number, seed = 1007 + floorNumber * 7
       const isMimic = floorNumber >= 2 && idx === 1 && rng() < (floorNumber >= 6 ? 0.65 : 0.5);
       const reward =
         idx === 0
-          ? floorNumber === 1 || floorNumber === 3 || floorNumber === 6
+          ? floorNumber === 1 ||
+            floorNumber === 3 ||
+            floorNumber === 6 ||
+            floorNumber === 11 ||
+            floorNumber === 16
             ? 'weapon_upgrade'
             : 'potion_red'
           : idx === 2
@@ -383,7 +413,7 @@ export function generateFloor(floorNumber: number, seed = 1007 + floorNumber * 7
       markOccupied(cx, cy);
     });
 
-    // Enemy spawning with multi-knob difficulty ramp across all 10 floors
+    // Enemy spawning with multi-knob difficulty ramp across all 20 floors
     const poolByFloor: EnemyKind[][] = [
       ['slime', 'slime', 'rat', 'bat'],
       ['slime', 'rat', 'bat', 'ghost'],
@@ -394,9 +424,19 @@ export function generateFloor(floorNumber: number, seed = 1007 + floorNumber * 7
       ['ghost', 'crab', 'cyclops', 'rat', 'bat'],
       ['ghost', 'crab', 'cyclops', 'mimic', 'bat'],
       ['ghost', 'crab', 'cyclops', 'cyclops', 'bat'],
+      ['ghost', 'crab', 'cyclops', 'cyclops', 'bat'], // 10 is boss
+      ['rat', 'bat', 'ghost', 'crab', 'cyclops', 'mimic'],
+      ['ghost', 'crab', 'cyclops', 'cyclops', 'bat'],
+      ['rat', 'ghost', 'crab', 'cyclops', 'mimic'],
+      ['ghost', 'crab', 'cyclops', 'cyclops', 'mimic'],
+      ['ghost', 'crab', 'cyclops', 'cyclops', 'bat'], // 15 is boss
+      ['ghost', 'ghost', 'crab', 'cyclops', 'mimic'],
+      ['crab', 'crab', 'cyclops', 'cyclops', 'ghost'],
+      ['ghost', 'crab', 'cyclops', 'mimic', 'bat'],
+      ['ghost', 'cyclops', 'cyclops', 'crab', 'mimic'],
     ];
     const pool = poolByFloor[Math.min(floorNumber - 1, poolByFloor.length - 1)];
-    const enemyCount = Math.min(16, 5 + Math.round(floorNumber * 1.35));
+    const enemyCount = Math.min(20, 5 + Math.round(floorNumber * 0.9));
 
     const validEnemyCells: { x: number; y: number }[] = [];
     for (let y = 3; y < height - 2; y++) {

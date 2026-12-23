@@ -2,10 +2,13 @@ import { isSolidTile } from './levelGen';
 import {
   HEROES,
   WORLD_TILE,
+  type ConsumableId,
   type FloorData,
   type HeroId,
   type HighScoreEntry,
+  type RunLoadout,
   type RunRank,
+  type UserProfile,
   type WeaponId,
 } from './types';
 
@@ -167,16 +170,16 @@ export function applyPlayerDamage(
 }
 
 export function getNextWeaponUpgrade(heroId: HeroId, currentWeapon: WeaponId): WeaponId {
-  if (heroId === 'knight') {
+  if (heroId === 'knight' || heroId === 'paladin' || heroId === 'archer' || heroId === 'scout') {
     if (currentWeapon === 'dagger') return 'sword';
     if (currentWeapon === 'sword') return 'broadsword';
     return 'flame_sword';
   }
-  if (heroId === 'viking') {
+  if (heroId === 'viking' || heroId === 'barbarian') {
     if (currentWeapon === 'dagger') return 'battle_axe';
     return 'great_axe';
   }
-  // wizard
+  // wizard & sorceress
   if (currentWeapon === 'wizard_staff') return 'frost_staff';
   return 'frost_staff';
 }
@@ -247,10 +250,10 @@ export function calculateRunRank(params: {
   maxFloors: number;
   damageTaken: number;
 }): RunRank {
-  if (params.victory && (params.score >= 9500 || params.damageTaken <= 3)) return 'S';
-  if (params.victory || params.score >= 5500) return 'A';
-  if (params.floorsCleared >= Math.max(3, Math.floor(params.maxFloors * 0.5)) || params.score >= 2800) return 'B';
-  if (params.floorsCleared >= 1 || params.score >= 900) return 'C';
+  if (params.victory && (params.score >= 22000 || params.damageTaken <= 5)) return 'S';
+  if (params.victory || params.score >= 11000) return 'A';
+  if (params.floorsCleared >= Math.max(5, Math.floor(params.maxFloors * 0.5)) || params.score >= 5000) return 'B';
+  if (params.floorsCleared >= 2 || params.score >= 1200) return 'C';
   return 'D';
 }
 
@@ -283,3 +286,52 @@ export function getInitialHeroStats(heroId: HeroId): {
     speed: def.speed,
   };
 }
+
+export function computeRunLoadout(heroId: HeroId, profile?: UserProfile | null): RunLoadout {
+  const def = HEROES[heroId] ?? HEROES.knight;
+  const consumedItems: ConsumableId[] = [];
+  const upg = profile?.upgrades ?? { max_hp: 0, damage: 0, greed: 0, armor: 0 };
+  const inv = profile?.inventory ?? {
+    potion_red: 0,
+    potion_blue: 0,
+    potion_green: 0,
+    potion_swift: 0,
+  };
+
+  let shield = 1 + (def.bonusShield ?? 0) + (upg.armor ?? 0);
+  let potions = 1 + (def.bonusPotions ?? 0);
+  let damageMult = 1 + (upg.damage ?? 0) * 0.15;
+  let speedMult = 1;
+  const coinMult = (def.coinMultiplier ?? 1) * (1 + (upg.greed ?? 0) * 0.25);
+
+  if (inv.potion_red > 0) {
+    const useRed = Math.min(inv.potion_red, 2);
+    potions += useRed;
+    for (let i = 0; i < useRed; i++) consumedItems.push('potion_red');
+  }
+  if (inv.potion_blue > 0) {
+    shield += 1;
+    consumedItems.push('potion_blue');
+  }
+  if (inv.potion_green > 0) {
+    damageMult *= 1.35;
+    consumedItems.push('potion_green');
+  }
+  if (inv.potion_swift > 0) {
+    speedMult *= 1.18;
+    consumedItems.push('potion_swift');
+  }
+
+  return {
+    heroId: def.id,
+    maxHp: def.maxHp + (upg.max_hp ?? 0),
+    shield,
+    potions: Math.min(5, potions),
+    speedMult,
+    damageMult,
+    coinMult,
+    weapon: def.baseWeapon,
+    consumedItems,
+  };
+}
+

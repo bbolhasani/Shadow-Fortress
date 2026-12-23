@@ -1,20 +1,29 @@
 import { useState } from 'react';
-import { RotateCw, Trophy, X } from 'lucide-react';
-import { HEROES, type HeroId, type HighScoreEntry } from '../game/types';
+import { Lock, LogOut, RotateCw, ShoppingBag, Trophy, User, X } from 'lucide-react';
+import {
+  HERO_ORDER,
+  HEROES,
+  type HeroId,
+  type HighScoreEntry,
+  type UserProfile,
+} from '../game/types';
 import { SpriteIcon } from './SpriteIcon';
 
 interface TitleOverlayProps {
+  profile: UserProfile;
+  isGuest: boolean;
   selectedHero: HeroId;
   bestScore: number;
   topScores: HighScoreEntry[];
   isTouchDevice?: boolean;
   forcedLandscape?: boolean;
   onToggleRotate?: () => void;
+  onOpenAuth: () => void;
+  onLogout: () => void;
+  onOpenShop: () => void;
   onSelectHero: (id: HeroId) => void;
   onStart: () => void;
 }
-
-const HERO_LIST: HeroId[] = ['knight', 'wizard', 'viking'];
 
 const RANK_COLOR: Record<HighScoreEntry['rank'], string> = {
   S: 'text-[#fee761]',
@@ -24,13 +33,27 @@ const RANK_COLOR: Record<HighScoreEntry['rank'], string> = {
   D: 'text-[#c0cbdc]',
 };
 
+function CoinDot() {
+  return (
+    <svg viewBox="0 0 16 16" className="h-3.5 w-3.5 shrink-0" aria-hidden="true">
+      <circle cx="8" cy="8" r="6.5" fill="#feae34" stroke="#3f2631" strokeWidth="1.6" />
+      <circle cx="6.5" cy="6.5" r="2" fill="#fee761" />
+    </svg>
+  );
+}
+
 export function TitleOverlay({
+  profile,
+  isGuest,
   selectedHero,
   bestScore,
   topScores,
   isTouchDevice = false,
   forcedLandscape = false,
   onToggleRotate,
+  onOpenAuth,
+  onLogout,
+  onOpenShop,
   onSelectHero,
   onStart,
 }: TitleOverlayProps) {
@@ -38,21 +61,21 @@ export function TitleOverlay({
 
   return (
     <div
-      className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-4 sm:p-6 md:p-10"
+      className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-4 sm:p-6 md:p-8"
       style={{
         paddingTop: 'max(12px, env(safe-area-inset-top))',
-        paddingBottom: 'max(12px, env(safe-area-inset-bottom))',
-        paddingLeft: 'max(14px, env(safe-area-inset-left))',
-        paddingRight: 'max(14px, env(safe-area-inset-right))',
+        paddingBottom: 'max(10px, env(safe-area-inset-bottom))',
+        paddingLeft: 'max(12px, env(safe-area-inset-left))',
+        paddingRight: 'max(12px, env(safe-area-inset-right))',
       }}
     >
-      {/* Subtle scrim only at top band so the live dungeon room shines unobstructed */}
+      {/* Subtle scrim so the live dungeon room shines unobstructed */}
       <div
         aria-hidden="true"
         className="pointer-events-none fixed inset-0 -z-10"
         style={{
           background:
-            'linear-gradient(180deg, rgba(28,18,28,0.68) 0%, rgba(28,18,28,0.12) 42%, rgba(28,18,28,0.18) 68%, rgba(28,18,28,0.78) 100%)',
+            'linear-gradient(180deg, rgba(28,18,28,0.72) 0%, rgba(28,18,28,0.12) 42%, rgba(28,18,28,0.22) 64%, rgba(28,18,28,0.84) 100%)',
         }}
       />
 
@@ -70,17 +93,17 @@ export function TitleOverlay({
           }`}
         >
           <RotateCw className="h-4 w-4" />
-          <span>{forcedLandscape ? 'عمودی' : 'چرخش صفحه'}</span>
+          <span>{forcedLandscape ? 'عمودی' : 'چرخش'}</span>
         </button>
       )}
 
-      {/* Top Hero Emblem & Title Lockup */}
-      <div className="flex flex-col items-center gap-2 pt-1 md:pt-5 [@media(max-height:460px)]:gap-1 [@media(max-height:460px)]:pt-0">
+      {/* Top Hero Emblem & Account/Wallet/Shop Bar */}
+      <div className="flex flex-col items-center gap-2 pt-1 md:pt-3 [@media(max-height:460px)]:gap-1 [@media(max-height:460px)]:pt-0">
         <div className="flex items-center justify-center gap-3">
           {/* Bespoke inline SVG Dungeon Crest Emblem */}
           <svg
             viewBox="0 0 64 64"
-            className="h-14 w-14 shrink-0 md:h-16 md:w-16"
+            className="h-12 w-12 shrink-0 sm:h-14 sm:w-14 md:h-16 md:w-16 [@media(max-height:460px)]:h-10 [@media(max-height:460px)]:w-10"
             aria-hidden="true"
           >
             <path d="M12 52 L50 14" stroke="#3f2631" strokeWidth="7" strokeLinecap="round" />
@@ -111,69 +134,153 @@ export function TitleOverlay({
             <polygon points="32,25 36,31 32,33 28,31" fill="#fee761" />
           </svg>
 
-          <h1 className="font-display text-stroke-ink text-5xl tracking-wide text-[#fee761] md:text-7xl [@media(max-height:460px)]:text-4xl">
+          <h1 className="font-display text-stroke-ink text-4xl tracking-wide text-[#fee761] sm:text-5xl md:text-6xl [@media(max-height:460px)]:text-3xl">
             دژ سایه‌ها
           </h1>
         </div>
 
-        <div className="pointer-events-auto flex items-center gap-3">
-          {bestScore > 0 && (
-            <span className="text-stroke-sm text-sm font-semibold tabular-nums text-[#fee761]">
-              بهترین رکورد: {bestScore.toLocaleString('fa-IR')}
-            </span>
+        <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-2">
+          {/* Wallet Coins Chip */}
+          <div
+            className="dungeon-hud-plate flex items-center gap-1.5 rounded border-[#feae34]/80 px-2.5 py-1 text-xs font-extrabold tabular-nums text-[#fee761]"
+            aria-label={`موجودی سکه: ${profile.walletCoins}`}
+          >
+            <CoinDot />
+            {profile.walletCoins.toLocaleString('fa-IR')}
+          </div>
+
+          {/* Shop Button */}
+          <button
+            type="button"
+            data-testid="open-shop-btn"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onOpenShop();
+            }}
+            className="dungeon-btn-primary flex cursor-pointer items-center gap-1.5 rounded px-3 py-1 text-xs font-extrabold"
+          >
+            <ShoppingBag className="h-3.5 w-3.5" />
+            فروشگاه
+          </button>
+
+          {/* Login / Profile Chip */}
+          {isGuest ? (
+            <button
+              type="button"
+              data-testid="open-auth-btn"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onOpenAuth();
+              }}
+              className="dungeon-hud-plate flex cursor-pointer items-center gap-1.5 rounded px-3 py-1 text-xs font-bold text-[#52e3a4] hover:border-[#52e3a4]"
+            >
+              <User className="h-3.5 w-3.5" />
+              ورود / ثبت‌نام
+            </button>
+          ) : (
+            <div className="dungeon-hud-plate flex items-center gap-2 rounded border-[#52e3a4]/70 px-2.5 py-1 text-xs font-bold text-[#f8f3e9]">
+              <User className="h-3.5 w-3.5 text-[#52e3a4]" />
+              <span className="max-w-[96px] truncate">{profile.username}</span>
+              <button
+                type="button"
+                aria-label="خروج از حساب"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onLogout();
+                }}
+                className="cursor-pointer text-[#ff706d] hover:text-[#ff9f9b]"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+              </button>
+            </div>
           )}
+
+          {/* Records Button */}
           <button
             type="button"
             onClick={(e) => {
               e.currentTarget.blur();
               setShowRecords(true);
             }}
-            className="dungeon-hud-plate flex cursor-pointer items-center gap-1.5 rounded px-3 py-1 text-xs font-bold text-[#f8f3e9] hover:border-[#fee761] hover:text-[#fee761]"
+            className="dungeon-hud-plate flex cursor-pointer items-center gap-1.5 rounded px-2.5 py-1 text-xs font-bold text-[#f8f3e9] hover:border-[#fee761] hover:text-[#fee761]"
           >
             <Trophy className="h-3.5 w-3.5 text-[#feae34]" />
-            تالار رکوردها
+            رکوردها
           </button>
         </div>
+
+        {bestScore > 0 && (
+          <span className="text-stroke-sm text-xs font-semibold tabular-nums text-[#fee761]">
+            بهترین رکورد: {bestScore.toLocaleString('fa-IR')}
+          </span>
+        )}
       </div>
 
       {/* Bottom negative-space action cluster leaving center arena clearly visible */}
-      <div className="flex flex-col items-center gap-3 pb-1 md:gap-4 md:pb-3 [@media(max-height:460px)]:gap-2">
-        {/* Compact Hero Selector */}
+      <div className="flex flex-col items-center gap-2.5 pb-1 md:gap-3 [@media(max-height:460px)]:gap-1.5">
+        {/* Scrollable 8-Hero Selector Strip */}
         <div
-          className="pointer-events-auto flex items-center gap-2.5 sm:gap-3"
+          className="pointer-events-auto flex max-w-full items-stretch gap-2 overflow-x-auto px-2 py-1"
           role="group"
           aria-label="انتخاب قهرمان"
         >
-          {HERO_LIST.map((id) => {
+          {HERO_ORDER.map((id) => {
             const hero = HEROES[id];
-            const active = selectedHero === id;
+            const unlocked = profile.unlockedHeroes.includes(id);
+            const active = selectedHero === id && unlocked;
             return (
               <button
                 key={id}
                 type="button"
                 aria-pressed={active}
-                aria-label={`انتخاب ${hero.nameFa} — ${hero.roleFa}`}
+                aria-label={
+                  unlocked
+                    ? `انتخاب ${hero.nameFa} — ${hero.roleFa}`
+                    : `${hero.nameFa} قفل است — قیمت ${hero.price} سکه`
+                }
                 onClick={(e) => {
-                  onSelectHero(id);
                   e.currentTarget.blur();
+                  if (unlocked) {
+                    onSelectHero(id);
+                  } else {
+                    onOpenShop();
+                  }
                 }}
-                className={`flex min-w-[96px] cursor-pointer flex-col items-center gap-1 rounded px-3 py-2 transition-transform focus-visible:outline-2 focus-visible:outline-[#fee761] ${
+                className={`relative flex min-w-[84px] shrink-0 cursor-pointer flex-col items-center justify-center gap-0.5 rounded px-2 py-1.5 transition-transform focus-visible:outline-2 focus-visible:outline-[#fee761] sm:min-w-[92px] sm:px-2.5 sm:py-2 [@media(max-height:460px)]:min-w-[78px] [@media(max-height:460px)]:py-1 ${
                   active
                     ? 'dungeon-plaque -translate-y-1 border-[#fee761] bg-[#3a4263]'
-                    : 'dungeon-hud-plate opacity-85 hover:-translate-y-0.5 hover:opacity-100'
+                    : unlocked
+                    ? 'dungeon-hud-plate opacity-90 hover:-translate-y-0.5 hover:opacity-100'
+                    : 'dungeon-hud-plate opacity-75 hover:border-[#feae34] hover:opacity-100'
                 }`}
               >
-                <SpriteIcon coord={hero.sprite} size={36} />
+                <div className="relative">
+                  <SpriteIcon
+                    coord={hero.sprite}
+                    size={32}
+                    className={unlocked ? '' : 'grayscale-[40%] opacity-75'}
+                  />
+                  {!unlocked && (
+                    <Lock className="absolute -bottom-1 -left-1 h-4 w-4 rounded-full bg-[#3f2631] p-0.5 text-[#fee761]" />
+                  )}
+                </div>
                 <span
-                  className={`text-sm font-bold whitespace-nowrap ${
+                  className={`text-xs font-bold whitespace-nowrap ${
                     active ? 'text-[#fee761]' : 'text-[#f8f3e9]'
                   }`}
                 >
                   {hero.nameFa}
                 </span>
-                <span className="text-[11px] font-medium whitespace-nowrap text-[#c0cbdc]">
-                  {hero.roleFa}
-                </span>
+                {unlocked ? (
+                  <span className="text-[10px] font-medium whitespace-nowrap text-[#c0cbdc]">
+                    {hero.roleFa}
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 text-[10px] font-extrabold tabular-nums text-[#fee761]">
+                    <CoinDot />
+                    {hero.price.toLocaleString('fa-IR')}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -187,20 +294,20 @@ export function TitleOverlay({
             e.currentTarget.blur();
             onStart();
           }}
-          className="dungeon-btn-primary pointer-events-auto font-display cursor-pointer rounded px-10 py-2.5 text-2xl tracking-wide focus-visible:outline-2 focus-visible:outline-[#fee761] sm:px-12 sm:py-3 [@media(max-height:460px)]:py-2 [@media(max-height:460px)]:text-xl"
+          className="dungeon-btn-primary pointer-events-auto font-display cursor-pointer rounded px-10 py-2.5 text-2xl tracking-wide focus-visible:outline-2 focus-visible:outline-[#fee761] sm:px-12 sm:py-3 [@media(max-height:460px)]:py-1.5 [@media(max-height:460px)]:text-xl"
         >
           شروع بازی
         </button>
 
         {/* Single flat borderless control-hint line */}
-        <p className="text-stroke-sm text-center text-xs font-medium text-[#f8f3e9]/90 md:text-sm [@media(max-height:460px)]:text-[11px]">
+        <p className="text-stroke-sm text-center text-[11px] font-medium text-[#f8f3e9]/90 sm:text-xs [@media(max-height:460px)]:text-[10px]">
           {isTouchDevice
             ? 'دسته چپ حرکت · دکمه‌های راست حمله، جاخالی و معجون'
             : 'WASD یا جهت‌ها حرکت · کلیک چپ یا Space حمله · Shift جاخالی · Q معجون · Esc توقف'}
         </p>
 
         {/* Studio credit */}
-        <p className="text-stroke-sm text-center text-[11px] font-semibold tracking-wide text-[#fee761]/90 md:text-xs">
+        <p className="text-stroke-sm text-center text-[11px] font-semibold tracking-wide text-[#fee761]/90">
           طراحی و توسعه <span dir="ltr" className="font-display tracking-wider">B&amp;B STUDIO</span>
         </p>
       </div>

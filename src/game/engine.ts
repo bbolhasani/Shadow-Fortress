@@ -43,6 +43,9 @@ import {
   type GamePhase,
   type HeroId,
   type HighScoreEntry,
+  type ConsumableId,
+  type RunLoadout,
+  type RunRank,
   type HudSnapshot,
   type PickupEntity,
   type ProjectileEntity,
@@ -121,7 +124,23 @@ export class DungeonEngine {
   private pShield = 0;
   private pPotions = 1;
   private pCoins = 0;
+  private pSyncedCoins = 0;
+  private pDamageMult = 1;
+  private pSpeedMult = 1;
+  private pCoinMult = 1;
+  private pConsumedItems: ConsumableId[] = [];
   private pWeapon: WeaponId = 'sword';
+  private onRunFinished: ((summary: {
+    coinsEarned: number;
+    score: number;
+    kills: number;
+    floor: number;
+    victory: boolean;
+    finishRun: boolean;
+    heroId: HeroId;
+    rank: RunRank;
+    consumedItems: ConsumableId[];
+  }) => void) | null = null;
   private pHitFlash = 0;
   private pInvuln = 0;
   private pSquashX = 1;
@@ -291,19 +310,40 @@ export class DungeonEngine {
     this.emitHud(true);
   }
 
-  public startGame(): void {
+  public setOnRunFinished(
+    cb: (summary: {
+      coinsEarned: number;
+      score: number;
+      kills: number;
+      floor: number;
+      victory: boolean;
+      finishRun: boolean;
+      heroId: HeroId;
+      rank: RunRank;
+      consumedItems: ConsumableId[];
+    }) => void
+  ): void {
+    this.onRunFinished = cb;
+  }
+
+  public startGame(loadout?: RunLoadout): void {
     this.sound.unlock();
     this.sound.playDoorUnlock();
     this.keysHeld.clear();
     this.mouseDown = false;
 
     const stats = getInitialHeroStats(this.heroId);
-    this.pHp = stats.maxHp;
-    this.pMaxHp = stats.maxHp;
-    this.pShield = 1;
-    this.pPotions = 1;
+    this.pHp = loadout ? loadout.maxHp : stats.maxHp;
+    this.pMaxHp = loadout ? loadout.maxHp : stats.maxHp;
+    this.pShield = loadout ? loadout.shield : 1;
+    this.pPotions = loadout ? loadout.potions : 1;
+    this.pDamageMult = loadout ? loadout.damageMult : 1;
+    this.pSpeedMult = loadout ? loadout.speedMult : 1;
+    this.pCoinMult = loadout ? loadout.coinMult : 1;
+    this.pConsumedItems = loadout ? [...loadout.consumedItems] : [];
     this.pCoins = 0;
-    this.pWeapon = stats.weapon;
+    this.pSyncedCoins = 0;
+    this.pWeapon = loadout ? loadout.weapon : stats.weapon;
     this.pInvuln = 0.5;
     this.pHitFlash = 0;
     this.pDashCooldown = 0;
@@ -369,6 +409,31 @@ export class DungeonEngine {
   }
 
   public returnToTitle(): void {
+    if (this.phase === 'playing' || this.phase === 'paused') {
+      const unsynced = Math.max(0, this.pCoins - this.pSyncedCoins);
+      if (unsynced > 0 || this.pConsumedItems.length > 0) {
+        this.pSyncedCoins = this.pCoins;
+        const consumed = this.pConsumedItems;
+        this.pConsumedItems = [];
+        this.onRunFinished?.({
+          coinsEarned: unsynced,
+          score: Math.round(this.score),
+          kills: this.killsTotal,
+          floor: this.floorNumber,
+          victory: false,
+          finishRun: false,
+          heroId: this.heroId,
+          rank: calculateRunRank({
+            score: Math.round(this.score),
+            victory: false,
+            floorsCleared: this.floorsCleared,
+            maxFloors: MAX_FLOORS,
+            damageTaken: this.damageTaken,
+          }),
+          consumedItems: consumed,
+        });
+      }
+    }
     this.keysHeld.clear();
     this.mouseDown = false;
     this.phase = 'title';
@@ -506,6 +571,22 @@ export class DungeonEngine {
     } catch {
       // ignore storage quota errors
     }
+
+    const unsynced = Math.max(0, this.pCoins - this.pSyncedCoins);
+    this.pSyncedCoins = this.pCoins;
+    const consumed = this.pConsumedItems;
+    this.pConsumedItems = [];
+    this.onRunFinished?.({
+      coinsEarned: unsynced,
+      score: rounded,
+      kills: this.killsTotal,
+      floor: this.floorNumber,
+      victory,
+      finishRun: true,
+      heroId: this.heroId,
+      rank,
+      consumedItems: consumed,
+    });
   }
 
   private loadFloor(floorNum: number, forTitleDemo: boolean): void {
@@ -554,10 +635,13 @@ export class DungeonEngine {
     const def = ENEMY_DEFS[kind];
     let maxHp: number;
     if (kind === 'boss') {
-      // Floor 5 mid-boss vs Floor 10 grand final boss
-      maxHp = this.floorNumber >= MAX_FLOORS ? 620 : 380;
+      // Escalating milestone bosses at floors 5, 10, 15, and 20
+      if (this.floorNumber >= 20) maxHp = 1050;
+      else if (this.floorNumber >= 15) maxHp = 780;
+      else if (this.floorNumber >= 10) maxHp = 580;
+      else maxHp = 380;
     } else {
-      const hpScale = 1 + (this.floorNumber - 1) * 0.09;
+      const hpScale = 1 + (this.floorNumber - 1) * 0.065;
       maxHp = Math.round(def.maxHp * hpScale);
     }
     const enemy: EnemyEntity = {
@@ -1023,8 +1107,8 @@ export class DungeonEngine {
       }
     } else {
       const accel = 1 - Math.exp(-18 * dt);
-      this.pvx += (dir.x * heroDef.speed - this.pvx) * accel;
-      this.pvy += (dir.y * heroDef.speed - this.pvy) * accel;
+      this.pvx += (dir.x * heroDef.speed * this.pSpeedMult - this.pvx) * accel;
+      this.pvy += (dir.y * heroDef.speed * this.pSpeedMult - this.pvy) * accel;
     }
 
     // Move & resolve tile collision with smooth corner sliding
@@ -1114,7 +1198,11 @@ export class DungeonEngine {
       for (const e of this.enemies) {
         if (e.state === 'ko') continue;
         if (isPointInArc(this.px, this.py, this.pAimAngle, w.arcRad, w.range, e.x, e.y, e.radius)) {
-          const { damage, isCrit } = calculateAttackDamage(w.damage, this.comboCount, Math.random());
+          const { damage, isCrit } = calculateAttackDamage(
+            Math.round(w.damage * this.pDamageMult),
+            this.comboCount,
+            Math.random()
+          );
           const finalDmg = e.kind === 'crab' && Math.cos(this.pAimAngle) * e.facing < -0.25 ? Math.max(1, Math.round(damage * 0.72)) : damage;
           const kbDir = normalizeVec(e.x - this.px, e.y - this.py);
           const killed = this.damageEnemy(e, finalDmg, kbDir.x * w.knockback, kbDir.y * w.knockback, isCrit);
@@ -1689,7 +1777,11 @@ export class DungeonEngine {
         for (const e of this.enemies) {
           if (e.state === 'ko') continue;
           if (Math.hypot(e.x - pr.x, e.y - pr.y) < e.radius + pr.radius) {
-            const { damage, isCrit } = calculateAttackDamage(pr.damage, this.comboCount, Math.random());
+            const { damage, isCrit } = calculateAttackDamage(
+              Math.round(pr.damage * this.pDamageMult),
+              this.comboCount,
+              Math.random()
+            );
             const kb = normalizeVec(pr.vx, pr.vy);
             const killed = this.damageEnemy(e, damage, kb.x * pr.knockback, kb.y * pr.knockback, isCrit);
             if (killed) this.hitstop = 0.03;
@@ -1773,8 +1865,9 @@ export class DungeonEngine {
 
       if (dist < 11) {
         if (pk.kind === 'coin') {
-          this.pCoins += pk.value;
-          this.score += pk.value * 15;
+          const gained = Math.max(1, Math.round(pk.value * this.pCoinMult));
+          this.pCoins += gained;
+          this.score += gained * 15;
           this.sound.playCoin();
           this.spawnBurst(pk.x, pk.y, '#fee761', 4, 30, 60);
         } else if (pk.kind === 'heart') {
@@ -1924,15 +2017,21 @@ export class DungeonEngine {
         totalChests: this.floor.chests.length,
       });
       this.addScore(bonus.total);
+      const floorCoins = Math.round((12 + this.floorNumber * 5) * this.pCoinMult);
+      this.pCoins += floorCoins;
       if (bonus.noDamageBonus > 0) {
         this.perfectFloors++;
         this.showBanner(`پاک‌سازی بدون آسیب! +${this.toFaDigits(bonus.total)} امتیاز`, 3.2);
         this.lastBonusLabel = `بدون آسیب +${this.toFaDigits(bonus.noDamageBonus)}`;
         this.lastBonusTimer = 2.8;
       } else if (this.floorNumber === MAX_FLOORS) {
-        this.showBanner(`ارباب سایه‌ها شکست خورد! +${this.toFaDigits(bonus.total)} امتیاز`, 3.6);
+        this.showBanner(`پادشاه ابدی سایه‌ها شکست خورد! +${this.toFaDigits(bonus.total)} امتیاز`, 3.8);
+      } else if (this.floorNumber === 15) {
+        this.showBanner('فرمانده دژ سیاه شکست خورد! دروازه ابدیت باز شد', 3.4);
+      } else if (this.floorNumber === 10) {
+        this.showBanner('ارباب سایه‌ها شکست خورد! مسیر سرداب‌های کهن باز شد', 3.4);
       } else if (this.floorNumber === 5) {
-        this.showBanner(`ساحر کهن شکست خورد! مسیر دژ عمیق باز شد`, 3.4);
+        this.showBanner('ساحر کهن شکست خورد! مسیر دژ عمیق باز شد', 3.4);
       } else {
         this.showBanner(`دروازه باز شد! +${this.toFaDigits(bonus.total)} امتیاز`, 3.0);
       }
@@ -2078,7 +2177,11 @@ export class DungeonEngine {
       dashReadyRatio: dashRatio,
       muted: this.sound.isMuted(),
       bossNameFa: boss
-        ? this.floorNumber >= MAX_FLOORS
+        ? this.floorNumber >= 20
+          ? 'پادشاه ابدی سایه‌ها'
+          : this.floorNumber >= 15
+          ? 'فرمانده دژ سیاه'
+          : this.floorNumber >= 10
           ? 'ارباب سایه‌ها'
           : 'ساحر تاریک کهن'
         : null,

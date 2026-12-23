@@ -1,16 +1,39 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { AuthModal } from './components/AuthModal';
 import { GameHud } from './components/GameHud';
 import { MobileControls } from './components/MobileControls';
+import { ShopModal } from './components/ShopModal';
 import { StatusModal } from './components/StatusModal';
 import { StudioIntro } from './components/StudioIntro';
 import { TitleOverlay } from './components/TitleOverlay';
+import {
+  buyHeroOnAccount,
+  buyItemOnAccount,
+  buyUpgradeOnAccount,
+  logoutAccount,
+  selectHeroOnAccount,
+  syncRunOnAccount,
+} from './game/accountService';
 import { DungeonEngine } from './game/engine';
 import {
   detectTouchMobile,
   tryLockNativeLandscape,
   tryUnlockNativeOrientation,
 } from './game/mobile';
-import { MAX_FLOORS, type HeroId, type HudSnapshot } from './game/types';
+import { computeRunLoadout } from './game/rules';
+import {
+  HEROES,
+  MAX_FLOORS,
+  SHOP_CONSUMABLES,
+  SHOP_UPGRADES,
+  createDefaultUserProfile,
+  type ConsumableId,
+  type HeroId,
+  type HudSnapshot,
+  type RunRank,
+  type UpgradeId,
+  type UserProfile,
+} from './game/types';
 
 const INITIAL_HUD: HudSnapshot = {
   phase: 'title',
@@ -64,6 +87,21 @@ export default function App() {
     return new URLSearchParams(window.location.search).get('autostart') !== '1';
   });
 
+  // Account & Shop state (guest mode works immediately; logged-in saves inside ./data/users/)
+  const [profile, setProfile] = useState<UserProfile>(() => createDefaultUserProfile('مهمان'));
+  const [isGuest, setIsGuest] = useState(true);
+  const [showAuth, setShowAuth] = useState(false);
+  const [showShop, setShowShop] = useState(false);
+
+  const profileRef = useRef(profile);
+  const isGuestRef = useRef(isGuest);
+  useEffect(() => {
+    profileRef.current = profile;
+  }, [profile]);
+  useEffect(() => {
+    isGuestRef.current = isGuest;
+  }, [isGuest]);
+
   // Track physical device orientation & clear forced CSS rotation once physically landscape
   useEffect(() => {
     const updateOrientation = () => {
@@ -104,6 +142,39 @@ export default function App() {
     const engine = new DungeonEngine(host, (snap) => {
       setHud(snap);
     });
+    engine.setOnRunFinished((summary: {
+      coinsEarned: number;
+      score: number;
+      kills: number;
+      floor: number;
+      victory: boolean;
+      finishRun: boolean;
+      heroId: HeroId;
+      rank: RunRank;
+      consumedItems: ConsumableId[];
+    }) => {
+      if (isGuestRef.current) {
+        setProfile((prev) => {
+          const nextInv = { ...prev.inventory };
+          for (const item of summary.consumedItems) {
+            if (nextInv[item] > 0) nextInv[item] -= 1;
+          }
+          return {
+            ...prev,
+            walletCoins: prev.walletCoins + Math.max(0, summary.coinsEarned),
+            inventory: nextInv,
+            bestScore: summary.finishRun ? Math.max(prev.bestScore, summary.score) : prev.bestScore,
+          };
+        });
+        return;
+      }
+      void syncRunOnAccount(summary)
+        .then((updated) => setProfile(updated))
+        .catch(() => {
+          // keep local optimistic wallet if transient network issue
+        });
+    });
+
     engineRef.current = engine;
     engine.setTouchMode(detectTouchMobile());
     engine.start();
@@ -111,7 +182,7 @@ export default function App() {
     const params = new URLSearchParams(window.location.search);
     if (params.get('autostart') === '1') {
       engine.setIntroActive(false);
-      engine.startGame();
+      engine.startGame(computeRunLoadout('knight', profileRef.current));
     } else {
       engine.setIntroActive(true);
     }
@@ -127,8 +198,9 @@ export default function App() {
   }, [isTouchDevice]);
 
   useEffect(() => {
-    engineRef.current?.setIntroActive(showIntro);
-  }, [showIntro]);
+    // Pause keyboard game start while intro or modal is open
+    engineRef.current?.setIntroActive(showIntro || showAuth || showShop);
+  }, [showIntro, showAuth, showShop]);
 
   // Trigger a clean resize pass when toggling CSS forced-landscape
   useEffect(() => {
@@ -157,15 +229,95 @@ export default function App() {
 
   const handleIntroComplete = useCallback(() => {
     setShowIntro(false);
-    engineRef.current?.setIntroActive(false);
   }, []);
 
-  const handleSelectHero = useCallback((id: HeroId) => {
+  const handleAuthenticated = useCallback((loadedProfile: UserProfile) => {
+    setProfile(loadedProfile);
+    setIsGuest(false);
+    setShowAuth(false);
+    engineRef.current?.selectHero(loadedProfile.selectedHero);
+  }, []);
+
+  const handleLogout = useCallback(async () => {
+    await logoutAccount();
+    const guest = createDefaultUserProfile('مهمان');
+    setProfile(guest);
+    setIsGuest(true);
+    engineRef.current?.selectHero('knight');
+  }, []);
+
+  const handleSelectHero = useCallback(async (id: HeroId) => {
+    if (!profileRef.current.unlockedHeroes.includes(id)) {
+      setShowShop(true);
+      return;
+    }
     engineRef.current?.selectHero(id);
+    if (isGuestRef.current) {
+      setProfile((prev) => ({ ...prev, selectedHero: id }));
+      return;
+    }
+    const updated = await selectHeroOnAccount(id);
+    setProfile(updated);
+  }, []);
+
+  const handleBuyHero = useCallback(async (heroId: HeroId) => {
+    if (isGuestRef.current) {
+      const def = HEROES[heroId];
+      if (profileRef.current.unlockedHeroes.includes(heroId)) return;
+      if (profileRef.current.walletCoins < def.price) {
+        throw new Error('سکه کافی ندارید.');
+      }
+      setProfile((prev) => ({
+        ...prev,
+        walletCoins: prev.walletCoins - def.price,
+        unlockedHeroes: [...prev.unlockedHeroes, heroId],
+        selectedHero: heroId,
+      }));
+      engineRef.current?.selectHero(heroId);
+      return;
+    }
+    const updated = await buyHeroOnAccount(heroId);
+    setProfile(updated);
+    engineRef.current?.selectHero(updated.selectedHero);
+  }, []);
+
+  const handleBuyItem = useCallback(async (itemId: ConsumableId) => {
+    if (isGuestRef.current) {
+      const def = SHOP_CONSUMABLES.find((x) => x.id === itemId);
+      if (!def) throw new Error('آیتم نامعتبر است.');
+      if (profileRef.current.inventory[itemId] >= def.maxOwned) throw new Error('ظرفیت تکمیل است.');
+      if (profileRef.current.walletCoins < def.price) throw new Error('سکه کافی ندارید.');
+      setProfile((prev) => ({
+        ...prev,
+        walletCoins: prev.walletCoins - def.price,
+        inventory: { ...prev.inventory, [itemId]: prev.inventory[itemId] + 1 },
+      }));
+      return;
+    }
+    const updated = await buyItemOnAccount(itemId);
+    setProfile(updated);
+  }, []);
+
+  const handleBuyUpgrade = useCallback(async (upgradeId: UpgradeId) => {
+    if (isGuestRef.current) {
+      const def = SHOP_UPGRADES.find((x) => x.id === upgradeId);
+      if (!def) throw new Error('ارتقا نامعتبر است.');
+      const lv = profileRef.current.upgrades[upgradeId];
+      if (lv >= def.maxLevel) throw new Error('در بیشترین سطح است.');
+      const price = def.costs[lv];
+      if (profileRef.current.walletCoins < price) throw new Error('سکه کافی ندارید.');
+      setProfile((prev) => ({
+        ...prev,
+        walletCoins: prev.walletCoins - price,
+        upgrades: { ...prev.upgrades, [upgradeId]: lv + 1 },
+      }));
+      return;
+    }
+    const updated = await buyUpgradeOnAccount(upgradeId);
+    setProfile(updated);
   }, []);
 
   const handleStart = useCallback(async () => {
-    // On mobile portrait, automatically rotate into landscape for best playability!
     if (isTouchDevice && isPortrait && !forcedLandscape) {
       await tryLockNativeLandscape();
       await new Promise((r) => window.setTimeout(r, 80));
@@ -173,7 +325,13 @@ export default function App() {
         setForcedLandscape(true);
       }
     }
-    engineRef.current?.startGame();
+    setShowShop(false);
+    setShowAuth(false);
+    const chosen = profileRef.current.unlockedHeroes.includes(profileRef.current.selectedHero)
+      ? profileRef.current.selectedHero
+      : 'knight';
+    engineRef.current?.selectHero(chosen);
+    engineRef.current?.startGame(computeRunLoadout(chosen, profileRef.current));
   }, [forcedLandscape, isPortrait, isTouchDevice]);
 
   const handleTogglePause = useCallback(() => {
@@ -223,13 +381,18 @@ export default function App() {
 
       {!showIntro && hud.phase === 'title' && (
         <TitleOverlay
-          selectedHero={hud.heroId}
-          bestScore={hud.bestScore}
-          topScores={hud.topScores}
+          profile={profile}
+          isGuest={isGuest}
+          selectedHero={profile.selectedHero}
+          bestScore={Math.max(hud.bestScore, profile.bestScore)}
+          topScores={profile.topScores.length > 0 ? profile.topScores : hud.topScores}
           isTouchDevice={isTouchDevice}
           forcedLandscape={forcedLandscape}
           onToggleRotate={handleToggleRotate}
-          onSelectHero={handleSelectHero}
+          onOpenAuth={() => setShowAuth(true)}
+          onLogout={handleLogout}
+          onOpenShop={() => setShowShop(true)}
+          onSelectHero={(id) => void handleSelectHero(id)}
           onStart={handleStart}
         />
       )}
@@ -266,10 +429,36 @@ export default function App() {
 
       <StatusModal
         hud={hud}
+        walletCoins={profile.walletCoins}
         onResume={handleTogglePause}
         onRestart={handleStart}
+        onOpenShop={() => setShowShop(true)}
         onTitle={handleTitle}
       />
+
+      {showShop && (
+        <ShopModal
+          profile={profile}
+          isGuest={isGuest}
+          onClose={() => setShowShop(false)}
+          onOpenAuth={() => {
+            setShowShop(false);
+            setShowAuth(true);
+          }}
+          onBuyHero={handleBuyHero}
+          onSelectHero={handleSelectHero}
+          onBuyItem={handleBuyItem}
+          onBuyUpgrade={handleBuyUpgrade}
+        />
+      )}
+
+      {showAuth && (
+        <AuthModal
+          onClose={() => setShowAuth(false)}
+          onAuthenticated={handleAuthenticated}
+          onContinueGuest={() => setShowAuth(false)}
+        />
+      )}
     </main>
   );
 }

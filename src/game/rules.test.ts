@@ -9,6 +9,7 @@ import {
   calculateRunRank,
   calculateScoreGain,
   clampDt,
+  computeRunLoadout,
   getComboMultiplier,
   getMaxConcurrentAttackTokens,
   getNextWeaponUpgrade,
@@ -17,7 +18,7 @@ import {
   resolveTileCollision,
   shouldUnlockExitDoor,
 } from './rules';
-import { WORLD_TILE } from './types';
+import { createDefaultUserProfile, WORLD_TILE } from './types';
 
 test('clampDt caps spikes and rejects invalid values', () => {
   assert.equal(clampDt(0.016), 0.016);
@@ -26,8 +27,8 @@ test('clampDt caps spikes and rejects invalid values', () => {
   assert.equal(clampDt(Number.NaN), 0);
 });
 
-test('all 10 generated floors have safe open player spawn and reachable exit door', () => {
-  for (let f = 1; f <= 10; f++) {
+test('all 20 generated floors have safe open player spawn and reachable exit door', () => {
+  for (let f = 1; f <= 20; f++) {
     const floor = generateFloor(f);
     const sx = Math.floor(floor.playerSpawn.x / WORLD_TILE);
     const sy = Math.floor(floor.playerSpawn.y / WORLD_TILE);
@@ -177,23 +178,23 @@ test('combo multiplier caps at 3.0 and floor clear bonuses reward flawless fast 
 
 test('run rank grading and top-5 high score sorting preserve highest records', () => {
   assert.equal(
-    calculateRunRank({ score: 9800, victory: true, floorsCleared: 10, maxFloors: 10, damageTaken: 2 }),
+    calculateRunRank({ score: 23500, victory: true, floorsCleared: 20, maxFloors: 20, damageTaken: 4 }),
     'S'
   );
   assert.equal(
-    calculateRunRank({ score: 5800, victory: false, floorsCleared: 6, maxFloors: 10, damageTaken: 5 }),
+    calculateRunRank({ score: 11800, victory: false, floorsCleared: 12, maxFloors: 20, damageTaken: 8 }),
     'A'
   );
   assert.equal(
-    calculateRunRank({ score: 3000, victory: false, floorsCleared: 5, maxFloors: 10, damageTaken: 5 }),
+    calculateRunRank({ score: 5200, victory: false, floorsCleared: 10, maxFloors: 20, damageTaken: 9 }),
     'B'
   );
   assert.equal(
-    calculateRunRank({ score: 1100, victory: false, floorsCleared: 2, maxFloors: 10, damageTaken: 5 }),
+    calculateRunRank({ score: 1500, victory: false, floorsCleared: 3, maxFloors: 20, damageTaken: 5 }),
     'C'
   );
   assert.equal(
-    calculateRunRank({ score: 180, victory: false, floorsCleared: 0, maxFloors: 10, damageTaken: 5 }),
+    calculateRunRank({ score: 180, victory: false, floorsCleared: 0, maxFloors: 20, damageTaken: 5 }),
     'D'
   );
 
@@ -244,4 +245,30 @@ test('mapJoystickDelta handles deadzone, clamping, and 90deg forced-landscape ro
   assert.ok(Math.abs(rotDown.x) < 0.01);
   assert.ok(rotDown.y > 0.99);
 });
+
+test('computeRunLoadout applies hero perks, permanent upgrades, and consumes bought items', () => {
+  const profile = createDefaultUserProfile('تست');
+  profile.upgrades.max_hp = 2;
+  profile.upgrades.damage = 2;
+  profile.upgrades.greed = 1;
+  profile.upgrades.armor = 1;
+  profile.inventory.potion_red = 2;
+  profile.inventory.potion_blue = 1;
+  profile.inventory.potion_green = 1;
+  profile.inventory.potion_swift = 1;
+
+  const loadout = computeRunLoadout('paladin', profile);
+  assert.equal(loadout.maxHp, 9); // 7 base + 2 upgrade
+  assert.equal(loadout.shield, 4); // 1 base + 1 paladin + 1 armor + 1 blue potion
+  assert.equal(loadout.potions, 3); // 1 base + 2 red potions
+  assert.ok(loadout.damageMult > 1.7);
+  assert.ok(loadout.speedMult > 1.17);
+  assert.ok(loadout.coinMult >= 1.25);
+  assert.equal(loadout.consumedItems.length, 5);
+
+  assert.equal(getNextWeaponUpgrade('scout', 'dagger'), 'sword');
+  assert.equal(getNextWeaponUpgrade('barbarian', 'battle_axe'), 'great_axe');
+  assert.equal(getNextWeaponUpgrade('sorceress', 'frost_staff'), 'frost_staff');
+});
+
 

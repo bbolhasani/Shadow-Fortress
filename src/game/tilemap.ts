@@ -71,6 +71,7 @@ export const ITEM_SPRITES = {
   potionRed: { col: 7, row: 9 },
   potionBlue: { col: 8, row: 9 },
   potionGreen: { col: 6, row: 9 },
+  potionGray: { col: 5, row: 9 },
   vialRed: { col: 7, row: 10 },
   vialBlue: { col: 8, row: 10 },
   shield: { col: 6, row: 8 },
