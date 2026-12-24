@@ -9,15 +9,15 @@ import { ShopModal } from './components/ShopModal';
 import { StatusModal } from './components/StatusModal';
 import { StudioIntro } from './components/StudioIntro';
 import { TitleOverlay } from './components/TitleOverlay';
-import { onAuthStateChanged } from 'firebase/auth';
-import { DungeonEngine } from './game/engine';
 import {
-  loadOrCreateCloudProfile,
-  saveCloudProfile,
-  signOutCloud,
-  syncLeaderboardEntry,
-} from './lib/cloudAccountService';
-import { auth } from './lib/firebase';
+  buyHeroOnAccount,
+  buyItemOnAccount,
+  buyUpgradeOnAccount,
+  logoutAccount,
+  selectHeroOnAccount,
+  syncRunOnAccount,
+} from './game/accountService';
+import { DungeonEngine } from './game/engine';
 import {
   applyRunProgressToProfile,
   applyWheelPrize,
@@ -148,11 +148,9 @@ export default function App() {
     return new URLSearchParams(window.location.search).get('autostart') !== '1';
   });
 
-  // Account, Cloud Sync, Shop, Wheel, Quests & Mode state
+  // Account, Shop, Wheel, Quests & Mode state
   const [profile, setProfile] = useState<UserProfile>(() => loadGuestProfile());
-  const [cloudUid, setCloudUid] = useState<string | null>(null);
-  const [authReady, setAuthReady] = useState(false);
-  const isGuest = cloudUid === null;
+  const [isGuest, setIsGuest] = useState(true);
   const [gameMode, setGameMode] = useState<GameMode>('campaign');
   const [showAuth, setShowAuth] = useState(false);
   const [showShop, setShowShop] = useState(false);
@@ -164,67 +162,39 @@ export default function App() {
   const claimableRewardsCount = getClaimableRewardsCount(profile);
 
   const profileRef = useRef(profile);
-  const cloudUidRef = useRef<string | null>(null);
-  const cloudHydratedRef = useRef(false);
-  const saveTimerRef = useRef<number | null>(null);
+  const isGuestRef = useRef(isGuest);
   const gameModeRef = useRef(gameMode);
 
   useEffect(() => {
     profileRef.current = profile;
-    if (cloudUidRef.current === null) {
+    if (isGuestRef.current) {
       saveGuestProfile(profile);
-      return;
+    } else if (profile.username) {
+      try {
+        window.localStorage.setItem(
+          `dezh_sayeha_meta_v1_${profile.username.toLowerCase()}`,
+          JSON.stringify({
+            lastWheelDate: profile.lastWheelDate ?? '',
+            questsDate: profile.questsDate ?? '',
+            questProgress: profile.questProgress ?? {},
+            claimedQuests: profile.claimedQuests ?? [],
+            claimedAchievements: profile.claimedAchievements ?? [],
+            stats: profile.stats ?? createDefaultStats(),
+          })
+        );
+      } catch {
+        // ignore quota errors
+      }
     }
-    if (!cloudHydratedRef.current) return;
-    const uid = cloudUidRef.current;
-    if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
-    saveTimerRef.current = window.setTimeout(() => {
-      void saveCloudProfile(uid, profileRef.current).catch(() => {
-        // Structured error already logged by handleFirestoreError
-      });
-    }, 1100);
   }, [profile]);
 
   useEffect(() => {
-    cloudUidRef.current = cloudUid;
-  }, [cloudUid]);
+    isGuestRef.current = isGuest;
+  }, [isGuest]);
 
   useEffect(() => {
     gameModeRef.current = gameMode;
   }, [gameMode]);
-
-  useEffect(() => {
-    return () => {
-      if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
-    };
-  }, []);
-
-  // Auth Readiness Gate: restore verified Google session automatically
-  useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (user) => {
-      if (!user || !user.emailVerified) {
-        cloudHydratedRef.current = false;
-        setCloudUid(null);
-        setAuthReady(true);
-        return;
-      }
-      cloudHydratedRef.current = false;
-      void loadOrCreateCloudProfile(user, profileRef.current)
-        .then((loaded) => {
-          setProfile(loaded);
-          setCloudUid(user.uid);
-          cloudHydratedRef.current = true;
-          engineRef.current?.selectHero(loaded.selectedHero);
-        })
-        .catch(() => {
-          setCloudUid(null);
-        })
-        .finally(() => {
-          setAuthReady(true);
-        });
-    });
-    return unsubscribe;
-  }, []);
 
   // Track physical device orientation & clear forced CSS rotation once physically landscape
   useEffect(() => {
@@ -294,42 +264,57 @@ export default function App() {
         maxCombo: summary.maxCombo,
         dailyCompleted: summary.dailyCompleted,
       };
-      setProfile((prev) => {
-        const nextInv = { ...prev.inventory };
-        for (const item of summary.consumedItems) {
-          if (nextInv[item] > 0) nextInv[item] -= 1;
-        }
-        const nextTopScores = summary.finishRun
-          ? recordHighScore(prev.topScores ?? [], {
-              score: summary.score,
-              rank: summary.rank,
-              heroId: summary.heroId,
-              floor: summary.floor,
-              kills: summary.kills,
-              victory: summary.victory,
-              dateIso: new Date().toISOString(),
-            }).list
-          : prev.topScores;
-
-        const baseUpdated: UserProfile = {
-          ...prev,
-          walletCoins: prev.walletCoins + Math.max(0, summary.coinsEarned),
-          inventory: nextInv,
-          totalKills: (prev.totalKills ?? 0) + summary.kills,
-          totalRuns: summary.finishRun ? (prev.totalRuns ?? 0) + 1 : prev.totalRuns,
-          bestScore: summary.finishRun ? Math.max(prev.bestScore, summary.score) : prev.bestScore,
-          topScores: nextTopScores,
-        };
-        const nextProfile = applyRunProgressToProfile(baseUpdated, progressDelta);
-        const uid = cloudUidRef.current;
-        if (uid && cloudHydratedRef.current) {
-          void saveCloudProfile(uid, nextProfile).catch(() => undefined);
-          if (summary.finishRun) {
-            void syncLeaderboardEntry(uid, nextProfile).catch(() => undefined);
+      if (isGuestRef.current) {
+        setProfile((prev) => {
+          const nextInv = { ...prev.inventory };
+          for (const item of summary.consumedItems) {
+            if (nextInv[item] > 0) nextInv[item] -= 1;
           }
-        }
-        return nextProfile;
-      });
+          const nextTopScores = summary.finishRun
+            ? recordHighScore(prev.topScores ?? [], {
+                score: summary.score,
+                rank: summary.rank,
+                heroId: summary.heroId,
+                floor: summary.floor,
+                kills: summary.kills,
+                victory: summary.victory,
+                dateIso: new Date().toISOString().slice(0, 10),
+              }).list
+            : prev.topScores;
+          const updated: UserProfile = {
+            ...prev,
+            walletCoins: prev.walletCoins + Math.max(0, summary.coinsEarned),
+            inventory: nextInv,
+            totalKills: (prev.totalKills ?? 0) + summary.kills,
+            totalRuns: summary.finishRun ? (prev.totalRuns ?? 0) + 1 : prev.totalRuns,
+            bestScore: summary.finishRun ? Math.max(prev.bestScore, summary.score) : prev.bestScore,
+            topScores: nextTopScores,
+          };
+          return applyRunProgressToProfile(updated, progressDelta);
+        });
+        return;
+      }
+      void syncRunOnAccount(summary)
+        .then((updated) =>
+          setProfile((prev) =>
+            applyRunProgressToProfile(
+              {
+                ...prev,
+                ...updated,
+                lastWheelDate: prev.lastWheelDate,
+                questsDate: prev.questsDate,
+                questProgress: prev.questProgress,
+                claimedQuests: prev.claimedQuests,
+                claimedAchievements: prev.claimedAchievements,
+                stats: prev.stats,
+              },
+              progressDelta
+            )
+          )
+        )
+        .catch(() => {
+          // keep local optimistic wallet if transient issue
+        });
     });
 
     engineRef.current = engine;
@@ -388,24 +373,40 @@ export default function App() {
     setShowIntro(false);
   }, []);
 
-  const handleAuthenticated = useCallback((loadedProfile: UserProfile, uid: string) => {
-    cloudHydratedRef.current = true;
-    setProfile(loadedProfile);
-    setCloudUid(uid);
+  const handleAuthenticated = useCallback((loadedProfile: UserProfile) => {
+    let merged = loadedProfile;
+    try {
+      const raw = window.localStorage.getItem(
+        `dezh_sayeha_meta_v1_${loadedProfile.username.toLowerCase()}`
+      );
+      if (raw) {
+        const meta = JSON.parse(raw) as Partial<UserProfile>;
+        merged = {
+          ...loadedProfile,
+          lastWheelDate: meta.lastWheelDate ?? loadedProfile.lastWheelDate ?? '',
+          questsDate: meta.questsDate ?? loadedProfile.questsDate ?? '',
+          questProgress: meta.questProgress ?? loadedProfile.questProgress ?? {},
+          claimedQuests: Array.isArray(meta.claimedQuests) ? meta.claimedQuests : [],
+          claimedAchievements: Array.isArray(meta.claimedAchievements)
+            ? meta.claimedAchievements
+            : [],
+          stats: { ...createDefaultStats(), ...(meta.stats ?? {}) },
+        };
+      }
+    } catch {
+      // ignore invalid stored meta
+    }
+    setProfile(merged);
+    setIsGuest(false);
     setShowAuth(false);
-    engineRef.current?.selectHero(loadedProfile.selectedHero);
+    engineRef.current?.selectHero(merged.selectedHero);
   }, []);
 
   const handleLogout = useCallback(async () => {
-    const uid = cloudUidRef.current;
-    if (uid && cloudHydratedRef.current) {
-      await saveCloudProfile(uid, profileRef.current).catch(() => undefined);
-    }
-    await signOutCloud().catch(() => undefined);
-    cloudHydratedRef.current = false;
-    setCloudUid(null);
+    await logoutAccount();
     const guest = loadGuestProfile();
     setProfile(guest);
+    setIsGuest(true);
     engineRef.current?.selectHero(guest.selectedHero);
   }, []);
 
@@ -415,48 +416,69 @@ export default function App() {
       return;
     }
     engineRef.current?.selectHero(id);
-    setProfile((prev) => ({ ...prev, selectedHero: id }));
+    if (isGuestRef.current) {
+      setProfile((prev) => ({ ...prev, selectedHero: id }));
+      return;
+    }
+    const updated = await selectHeroOnAccount(id);
+    setProfile((prev) => ({ ...prev, ...updated }));
   }, []);
 
   const handleBuyHero = useCallback(async (heroId: HeroId) => {
-    const def = HEROES[heroId];
-    if (profileRef.current.unlockedHeroes.includes(heroId)) return;
-    if (profileRef.current.walletCoins < def.price) {
-      throw new Error('سکه کافی ندارید.');
+    if (isGuestRef.current) {
+      const def = HEROES[heroId];
+      if (profileRef.current.unlockedHeroes.includes(heroId)) return;
+      if (profileRef.current.walletCoins < def.price) {
+        throw new Error('سکه کافی ندارید.');
+      }
+      setProfile((prev) => ({
+        ...prev,
+        walletCoins: prev.walletCoins - def.price,
+        unlockedHeroes: [...prev.unlockedHeroes, heroId],
+        selectedHero: heroId,
+      }));
+      engineRef.current?.selectHero(heroId);
+      return;
     }
-    setProfile((prev) => ({
-      ...prev,
-      walletCoins: prev.walletCoins - def.price,
-      unlockedHeroes: [...prev.unlockedHeroes, heroId],
-      selectedHero: heroId,
-    }));
-    engineRef.current?.selectHero(heroId);
+    const updated = await buyHeroOnAccount(heroId);
+    setProfile((prev) => ({ ...prev, ...updated }));
+    engineRef.current?.selectHero(updated.selectedHero);
   }, []);
 
   const handleBuyItem = useCallback(async (itemId: ConsumableId) => {
-    const def = SHOP_CONSUMABLES.find((x) => x.id === itemId);
-    if (!def) throw new Error('آیتم نامعتبر است.');
-    if (profileRef.current.inventory[itemId] >= def.maxOwned) throw new Error('ظرفیت تکمیل است.');
-    if (profileRef.current.walletCoins < def.price) throw new Error('سکه کافی ندارید.');
-    setProfile((prev) => ({
-      ...prev,
-      walletCoins: prev.walletCoins - def.price,
-      inventory: { ...prev.inventory, [itemId]: prev.inventory[itemId] + 1 },
-    }));
+    if (isGuestRef.current) {
+      const def = SHOP_CONSUMABLES.find((x) => x.id === itemId);
+      if (!def) throw new Error('آیتم نامعتبر است.');
+      if (profileRef.current.inventory[itemId] >= def.maxOwned) throw new Error('ظرفیت تکمیل است.');
+      if (profileRef.current.walletCoins < def.price) throw new Error('سکه کافی ندارید.');
+      setProfile((prev) => ({
+        ...prev,
+        walletCoins: prev.walletCoins - def.price,
+        inventory: { ...prev.inventory, [itemId]: prev.inventory[itemId] + 1 },
+      }));
+      return;
+    }
+    const updated = await buyItemOnAccount(itemId);
+    setProfile((prev) => ({ ...prev, ...updated }));
   }, []);
 
   const handleBuyUpgrade = useCallback(async (upgradeId: UpgradeId) => {
-    const def = SHOP_UPGRADES.find((x) => x.id === upgradeId);
-    if (!def) throw new Error('ارتقا نامعتبر است.');
-    const lv = profileRef.current.upgrades[upgradeId];
-    if (lv >= def.maxLevel) throw new Error('در بیشترین سطح است.');
-    const price = def.costs[lv];
-    if (profileRef.current.walletCoins < price) throw new Error('سکه کافی ندارید.');
-    setProfile((prev) => ({
-      ...prev,
-      walletCoins: prev.walletCoins - price,
-      upgrades: { ...prev.upgrades, [upgradeId]: lv + 1 },
-    }));
+    if (isGuestRef.current) {
+      const def = SHOP_UPGRADES.find((x) => x.id === upgradeId);
+      if (!def) throw new Error('ارتقا نامعتبر است.');
+      const lv = profileRef.current.upgrades[upgradeId];
+      if (lv >= def.maxLevel) throw new Error('در بیشترین سطح است.');
+      const price = def.costs[lv];
+      if (profileRef.current.walletCoins < price) throw new Error('سکه کافی ندارید.');
+      setProfile((prev) => ({
+        ...prev,
+        walletCoins: prev.walletCoins - price,
+        upgrades: { ...prev.upgrades, [upgradeId]: lv + 1 },
+      }));
+      return;
+    }
+    const updated = await buyUpgradeOnAccount(upgradeId);
+    setProfile((prev) => ({ ...prev, ...updated }));
   }, []);
 
   const handleStart = useCallback(async () => {
@@ -662,9 +684,8 @@ export default function App() {
         />
       )}
 
-      {showAuth && authReady && (
+      {showAuth && (
         <AuthModal
-          guestProfile={profile}
           onClose={() => setShowAuth(false)}
           onAuthenticated={handleAuthenticated}
           onContinueGuest={() => setShowAuth(false)}

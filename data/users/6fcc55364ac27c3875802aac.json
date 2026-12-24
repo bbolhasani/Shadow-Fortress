@@ -1,0 +1,48 @@
+{
+  "id": "6fcc55364ac27c3875802aac",
+  "usernameNormalized": "aria_687",
+  "salt": "a975d59d911df1ac8303fd48c7d56d1c",
+  "passwordHash": "9e3a0cbf12a0c28f09e20588be15cfa7f66b5ca4c086355cf8c0809dfc51ec99a2ea6232ba5a83f8da16b73ab241f4f2fbc3f7bdee10db759caa63357425b30a",
+  "profile": {
+    "username": "aria_687",
+    "walletCoins": 60,
+    "unlockedHeroes": [
+      "knight"
+    ],
+    "selectedHero": "knight",
+    "inventory": {
+      "potion_red": 0,
+      "potion_blue": 0,
+      "potion_green": 0,
+      "potion_swift": 0
+    },
+    "upgrades": {
+      "max_hp": 0,
+      "damage": 0,
+      "greed": 0,
+      "armor": 0,
+      "magic_power": 0
+    },
+    "bestScore": 0,
+    "topScores": [],
+    "totalRuns": 0,
+    "totalKills": 0,
+    "lastWheelDate": "",
+    "questsDate": "",
+    "questProgress": {},
+    "claimedQuests": [],
+    "unlockedAchievements": [],
+    "claimedAchievements": [],
+    "stats": {
+      "totalChests": 0,
+      "bossesDefeated": 0,
+      "wheelsSpun": 0,
+      "maxComboEver": 0,
+      "perfectFloorsEver": 0,
+      "dailyRunsCompleted": 0,
+      "relicsCollected": 0
+    },
+    "createdAt": "2026-12-24T08:53:19.732Z",
+    "updatedAt": "2026-12-24T08:53:19.732Z"
+  }
+}
