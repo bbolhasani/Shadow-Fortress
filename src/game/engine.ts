@@ -958,7 +958,7 @@ export class DungeonEngine {
     this.canvas.width = Math.round(this.viewW * this.dpr);
     this.canvas.height = Math.round(this.viewH * this.dpr);
 
-    // Choose crisp pixel zoom that reveals plenty of dungeon arena on portrait & landscape phones
+    // Choose crisp pixel zoom that reveals plenty of dungeon arena on phones, laptops, and large/ultrawide monitors
     const minDim = Math.min(this.viewW, this.viewH);
     const isPortraitPhone = this.viewW < 480 && this.viewH > this.viewW;
     if (isPortraitPhone) {
@@ -968,7 +968,8 @@ export class DungeonEngine {
     } else if (minDim < 760) {
       this.zoom = 3.2;
     } else {
-      this.zoom = 3.8;
+      const scaled = Math.min(this.viewW / 420, this.viewH / 236);
+      this.zoom = Math.max(3.8, Math.min(10, scaled));
     }
     this.render();
   };
@@ -2710,10 +2711,10 @@ export class DungeonEngine {
     const f = this.floor;
     const halfW = this.viewW / (2 * this.zoom) + WORLD_TILE * 2;
     const halfH = this.viewH / (2 * this.zoom) + WORLD_TILE * 2;
-    const startX = Math.max(0, Math.floor((this.camX - halfW) / WORLD_TILE));
-    const endX = Math.min(f.width - 1, Math.ceil((this.camX + halfW) / WORLD_TILE));
-    const startY = Math.max(0, Math.floor((this.camY - halfH) / WORLD_TILE));
-    const endY = Math.min(f.height - 1, Math.ceil((this.camY + halfH) / WORLD_TILE));
+    const startX = Math.floor((this.camX - halfW) / WORLD_TILE);
+    const endX = Math.ceil((this.camX + halfW) / WORLD_TILE);
+    const startY = Math.floor((this.camY - halfH) / WORLD_TILE);
+    const endY = Math.ceil((this.camY + halfH) / WORLD_TILE);
 
     const floorTintMap = {
       sand: null,
@@ -2726,10 +2727,14 @@ export class DungeonEngine {
 
     for (let y = startY; y <= endY; y++) {
       for (let x = startX; x <= endX; x++) {
-        const tile = f.tiles[y * f.width + x];
+        const inBounds = x >= 0 && x < f.width && y >= 0 && y < f.height;
+        const tile = inBounds ? f.tiles[y * f.width + x] : 'earth';
         const px = x * WORLD_TILE;
         const py = y * WORLD_TILE;
-        const hash = ((x * 73856093) ^ (y * 19349663)) >>> 0;
+        // Full 32-bit avalanche mix prevents diagonal banding on large monitors
+        let hash = (Math.imul(x, 374761393) + Math.imul(y, 668265263)) | 0;
+        hash = Math.imul(hash ^ (hash >>> 13), 1274126177);
+        hash = (hash ^ (hash >>> 16)) >>> 0;
         let isWalkableSurface = false;
 
         if (tile === 'floor') {
@@ -2768,11 +2773,12 @@ export class DungeonEngine {
 
         if (biomeTint && (isWalkableSurface || tile === 'earth' || tile === 'wall')) {
           ctx.fillStyle = biomeTint;
-          ctx.fillRect(px, py, WORLD_TILE, WORLD_TILE);
+          ctx.fillRect(px - 0.3, py - 0.3, WORLD_TILE + 0.6, WORLD_TILE + 0.6);
         }
 
         // Subtle ambient occlusion strip immediately beneath northern walls
         if (
+          inBounds &&
           y > 0 &&
           (tile === 'floor' || tile === 'floor_pebble' || tile === 'floor_basin') &&
           isSolidTile(f.tiles[(y - 1) * f.width + x])
