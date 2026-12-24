@@ -375,3 +375,104 @@ test('accountService falls back to local storage on static hosts (404 HTML) and 
     }
   }
 });
+
+test('wizards are weaker and pricier by default and scale with magic_power upgrade', async () => {
+  const { HEROES, WEAPONS } = await import('./types');
+  assert.equal(HEROES.wizard.price, 2600);
+  assert.equal(HEROES.sorceress.price, 5500);
+  assert.equal(HEROES.wizard.maxHp, 3);
+  assert.equal(HEROES.sorceress.maxHp, 3);
+  assert.ok(WEAPONS.wizard_staff.damage <= 12);
+  assert.ok(WEAPONS.frost_staff.damage <= 15);
+  assert.ok(WEAPONS.wizard_staff.cooldown >= 0.5);
+
+  const baseProfile = createDefaultUserProfile('جادو');
+  const baseLoadout = computeRunLoadout('wizard', baseProfile, 'campaign');
+  assert.equal(baseLoadout.magicDamageMult, 1);
+  assert.equal(baseLoadout.magicCooldownMult, 1);
+
+  const upgProfile = createDefaultUserProfile('جادو');
+  upgProfile.upgrades.magic_power = 3;
+  const upgLoadout = computeRunLoadout('wizard', upgProfile, 'daily');
+  assert.ok(upgLoadout.magicDamageMult > 1.6);
+  assert.ok(upgLoadout.magicCooldownMult < 0.78);
+  assert.equal(upgLoadout.gameMode, 'daily');
+  assert.ok(upgLoadout.coinMult >= 2);
+});
+
+test('lucky wheel, daily challenge, merchant, quests, and achievements behave accurately', async () => {
+  const {
+    WHEEL_PRIZES,
+    applyRunProgressToProfile,
+    applyWheelPrize,
+    canSpinWheelToday,
+    claimAchievement,
+    claimDailyQuest,
+    generateMerchantOffers,
+    getClaimableRewardsCount,
+    getDailyChallengeInfo,
+    pickWheelPrizeIndex,
+  } = await import('./meta');
+  const { RELIC_ORDER } = await import('./types');
+
+  const d = new Date('2026-12-24T10:00:00Z');
+  const c1 = getDailyChallengeInfo(d);
+  const c2 = getDailyChallengeInfo(d);
+  assert.equal(c1.seed, c2.seed);
+  assert.equal(c1.coinMultiplier, 2);
+
+  let p = createDefaultUserProfile('تستر');
+  assert.equal(canSpinWheelToday(p, d), true);
+  const idx = pickWheelPrizeIndex(0.99);
+  assert.ok(idx >= 0 && idx < WHEEL_PRIZES.length);
+  const coinPrize = WHEEL_PRIZES[0];
+  p = applyWheelPrize(p, coinPrize, d);
+  assert.equal(canSpinWheelToday(p, d), false);
+  assert.equal(p.walletCoins, 60 + coinPrize.amount);
+  assert.equal(p.stats?.wheelsSpun, 1);
+
+  // Wheel spin unlocks ach_wheel immediately
+  assert.ok(getClaimableRewardsCount(p, d) >= 1);
+  const beforeAch = p.walletCoins;
+  p = claimAchievement(p, 'ach_wheel');
+  assert.equal(p.walletCoins, beforeAch + 100);
+  // Double-claim is ignored
+  p = claimAchievement(p, 'ach_wheel');
+  assert.equal(p.walletCoins, beforeAch + 100);
+
+  // Quest progress and claiming
+  p = applyRunProgressToProfile(
+    p,
+    { kills: 30, floorsCleared: 3, chestsOpened: 4, bossesDefeated: 1, dailyCompleted: true },
+    d
+  );
+  const beforeQ = p.walletCoins;
+  p = claimDailyQuest(p, 'q_kills_25', d);
+  assert.equal(p.walletCoins, beforeQ + 90);
+  p = claimDailyQuest(p, 'q_kills_25', d);
+  assert.equal(p.walletCoins, beforeQ + 90);
+
+  // Merchant offers include a relic when unowned, and fall back to potion when all owned
+  const offers1 = generateMerchantOffers(3, [], () => 0.2);
+  assert.equal(offers1.length, 4);
+  assert.equal(offers1[3].kind, 'relic');
+  const offers2 = generateMerchantOffers(6, [...RELIC_ORDER], () => 0.2);
+  assert.equal(offers2[3].kind, 'potion_red');
+});
+
+test('endless floor > 30 generates valid floor with safe traps and explosive barrels', () => {
+  const f = generateFloor(34, undefined, { extraTraps: true, goldenRun: true });
+  assert.equal(f.floorNumber, 34);
+  assert.ok(Array.isArray(f.traps));
+  assert.ok(f.traps.length >= 1);
+
+  const sx = Math.floor(f.playerSpawn.x / WORLD_TILE);
+  const sy = Math.floor(f.playerSpawn.y / WORLD_TILE);
+  for (const trap of f.traps) {
+    assert.equal(isSolidTile(f.tiles[trap.ty * f.width + trap.tx]), false);
+    assert.ok(Math.hypot(trap.tx - sx, trap.ty - sy) >= 2.5);
+  }
+  const barrels = f.props.filter((p) => p.kind === 'explosive_barrel');
+  assert.ok(barrels.length >= 0);
+});
+

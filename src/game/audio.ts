@@ -179,6 +179,20 @@ export class SoundEngine {
     this.tone(660, 880, 0.32, 'triangle', 0.09, 0.28);
   }
 
+  public playExplosion(): void {
+    this.noise(0.28, 420, 0.22);
+    this.tone(140, 36, 0.32, 'sawtooth', 0.18);
+  }
+
+  public playSkill(): void {
+    this.tone(360, 820, 0.16, 'triangle', 0.12);
+    this.tone(540, 1080, 0.2, 'sine', 0.09, 0.05);
+  }
+
+  public playWheelTick(): void {
+    this.tone(720, 520, 0.035, 'square', 0.04);
+  }
+
   public playVictory(): void {
     const notes = [523, 659, 784, 1046, 1318];
     notes.forEach((n, i) => {

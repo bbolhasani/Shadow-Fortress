@@ -174,6 +174,7 @@ function sanitizeProfile(profile: UserProfile): UserProfile {
       damage: clampInt(profile.upgrades?.damage ?? 0, 0, 3),
       greed: clampInt(profile.upgrades?.greed ?? 0, 0, 3),
       armor: clampInt(profile.upgrades?.armor ?? 0, 0, 2),
+      magic_power: clampInt(profile.upgrades?.magic_power ?? 0, 0, 4),
     },
     bestScore: Math.max(0, Math.round(profile.bestScore ?? 0)),
     topScores: Array.isArray(profile.topScores) ? profile.topScores.slice(0, 5) : [],

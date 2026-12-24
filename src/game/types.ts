@@ -1,4 +1,5 @@
 export type GamePhase = 'title' | 'playing' | 'paused' | 'victory' | 'gameover';
+export type GameMode = 'campaign' | 'endless' | 'daily';
 
 export type HeroId =
   | 'knight'
@@ -11,7 +12,14 @@ export type HeroId =
   | 'paladin';
 
 export type ConsumableId = 'potion_red' | 'potion_blue' | 'potion_green' | 'potion_swift';
-export type UpgradeId = 'max_hp' | 'damage' | 'greed' | 'armor';
+export type UpgradeId = 'max_hp' | 'damage' | 'greed' | 'armor' | 'magic_power';
+export type RelicId =
+  | 'fire_blade'
+  | 'chain_lightning'
+  | 'vampiric'
+  | 'swift_boots'
+  | 'gold_magnet'
+  | 'iron_skin';
 
 export interface SpriteCoord {
   col: number;
@@ -23,6 +31,9 @@ export interface HeroDef {
   nameFa: string;
   roleFa: string;
   perkFa: string;
+  skillNameFa: string;
+  skillDescFa: string;
+  skillCooldown: number;
   sprite: SpriteCoord;
   baseWeapon: WeaponId;
   maxHp: number;
@@ -35,6 +46,7 @@ export interface HeroDef {
   coinMultiplier?: number;
   bonusShield?: number;
   bonusPotions?: number;
+  isMagic?: boolean;
 }
 
 export interface ShopConsumableDef {
@@ -57,6 +69,16 @@ export interface ShopUpgradeDef {
   accentColor: string;
 }
 
+export interface ProfileLifetimeStats {
+  totalChests: number;
+  bossesDefeated: number;
+  wheelsSpun: number;
+  maxComboEver: number;
+  perfectFloorsEver: number;
+  dailyRunsCompleted: number;
+  relicsCollected: number;
+}
+
 export interface UserProfile {
   username: string;
   walletCoins: number;
@@ -68,6 +90,13 @@ export interface UserProfile {
   topScores: HighScoreEntry[];
   totalRuns: number;
   totalKills: number;
+  lastWheelDate?: string;
+  questsDate?: string;
+  questProgress?: Record<string, number>;
+  claimedQuests?: string[];
+  unlockedAchievements?: string[];
+  claimedAchievements?: string[];
+  stats?: ProfileLifetimeStats;
   createdAt: string;
   updatedAt: string;
 }
@@ -81,11 +110,14 @@ export interface LeaderboardEntry {
 
 export interface RunLoadout {
   heroId: HeroId;
+  gameMode: GameMode;
   maxHp: number;
   shield: number;
   potions: number;
   speedMult: number;
   damageMult: number;
+  magicDamageMult: number;
+  magicCooldownMult: number;
   coinMult: number;
   weapon: WeaponId;
   consumedItems: ConsumableId[];
@@ -170,6 +202,7 @@ export type TileKind =
 
 export type PropKind =
   | 'barrel'
+  | 'explosive_barrel'
   | 'crate'
   | 'table'
   | 'stool'
@@ -190,6 +223,17 @@ export interface PropEntity {
   hitFlash: number;
 }
 
+export interface SpikeTrapEntity {
+  id: number;
+  x: number;
+  y: number;
+  tx: number;
+  ty: number;
+  period: number;
+  phaseOffset: number;
+  state: 'idle' | 'warn' | 'active';
+}
+
 export interface ChestEntity {
   id: number;
   x: number;
@@ -197,12 +241,13 @@ export interface ChestEntity {
   opened: boolean;
   isMimic: boolean;
   shiverPhase: number;
-  reward: 'coin_bundle' | 'potion_red' | 'potion_blue' | 'weapon_upgrade';
+  reward: 'coin_bundle' | 'potion_red' | 'potion_blue' | 'weapon_upgrade' | 'relic';
+  relicId?: RelicId;
 }
 
 export interface PickupEntity {
   id: number;
-  kind: 'coin' | 'heart' | 'potion_red' | 'potion_blue' | 'weapon';
+  kind: 'coin' | 'heart' | 'potion_red' | 'potion_blue' | 'weapon' | 'relic';
   x: number;
   y: number;
   vx: number;
@@ -212,6 +257,7 @@ export interface PickupEntity {
   life: number;
   value: number;
   weaponId?: WeaponId;
+  relicId?: RelicId;
 }
 
 export interface EnemyEntity {
@@ -288,6 +334,7 @@ export interface FloorData {
   height: number;
   tiles: TileKind[];
   props: PropEntity[];
+  traps: SpikeTrapEntity[];
   chests: ChestEntity[];
   enemySpawns: { kind: EnemyKind; x: number; y: number }[];
   playerSpawn: { x: number; y: number };
@@ -312,8 +359,20 @@ export interface HighScoreEntry {
   dateIso: string;
 }
 
+export interface MerchantOffer {
+  id: string;
+  kind: 'heal' | 'shield' | 'potion_red' | 'weapon_upgrade' | 'relic';
+  nameFa: string;
+  descFa: string;
+  cost: number;
+  relicId?: RelicId;
+  bought: boolean;
+}
+
 export interface HudSnapshot {
   phase: GamePhase;
+  gameMode: GameMode;
+  dailyModifierLabel: string | null;
   heroId: HeroId;
   hp: number;
   maxHp: number;
@@ -332,6 +391,11 @@ export interface HudSnapshot {
   weaponId: WeaponId;
   weaponNameFa: string;
   dashReadyRatio: number; // 0..1
+  skillNameFa: string;
+  skillReadyRatio: number; // 0..1
+  relics: RelicId[];
+  merchantOpen: boolean;
+  merchantOffers: MerchantOffer[];
   muted: boolean;
   bossNameFa: string | null;
   bossHp: number;
@@ -372,6 +436,9 @@ export const HEROES: Record<HeroId, HeroDef> = {
     nameFa: 'شوالیه',
     roleFa: 'شمشیرزن متعادل',
     perkFa: 'رایگان · شروع متعادل',
+    skillNameFa: 'موج سپر',
+    skillDescFa: 'ضربه موجی به اطراف + دفع دشمنان',
+    skillCooldown: 7.5,
     sprite: { col: 0, row: 8 },
     baseWeapon: 'sword',
     maxHp: 5,
@@ -387,6 +454,9 @@ export const HEROES: Record<HeroId, HeroDef> = {
     nameFa: 'تکاور',
     roleFa: 'سریع و چابک',
     perkFa: 'سرعت بالا و جاخالی سریع',
+    skillNameFa: 'تیغ‌های سایه',
+    skillDescFa: 'پرتاب ۳ خنجر سریع و نافذ',
+    skillCooldown: 6.0,
     sprite: { col: 2, row: 8 },
     baseWeapon: 'dagger',
     maxHp: 4,
@@ -402,6 +472,9 @@ export const HEROES: Record<HeroId, HeroDef> = {
     nameFa: 'وایکینگ',
     roleFa: 'تبرزن قدرتمند',
     perkFa: 'ضربه سنگین و جان بیشتر',
+    skillNameFa: 'گردباد تبر',
+    skillDescFa: 'چرخش ۳۶۰ درجه با آسیب سنگین',
+    skillCooldown: 8.5,
     sprite: { col: 3, row: 7 },
     baseWeapon: 'battle_axe',
     maxHp: 6,
@@ -415,23 +488,30 @@ export const HEROES: Record<HeroId, HeroDef> = {
   wizard: {
     id: 'wizard',
     nameFa: 'جادوگر',
-    roleFa: 'تیرانداز جادویی',
-    perkFa: 'حمله از دور و جابه‌جایی بلند',
+    roleFa: 'جادوگر نوپا',
+    perkFa: 'ضعیف در ابتدا · نیازمند ارتقای تسلط جادو',
+    skillNameFa: 'حلقه آتش',
+    skillDescFa: 'شلیک ۶ گلوله آتشین در تمام جهات',
+    skillCooldown: 9.5,
     sprite: { col: 0, row: 7 },
     baseWeapon: 'wizard_staff',
-    maxHp: 4,
-    speed: 94,
-    attackCooldown: 0.28,
-    dashCooldown: 0.90,
-    dashDistance: 58,
+    maxHp: 3,
+    speed: 88,
+    attackCooldown: 0.56,
+    dashCooldown: 1.15,
+    dashDistance: 50,
     accentColor: '#b97aff',
-    price: 1050,
+    price: 2600,
+    isMagic: true,
   },
   archer: {
     id: 'archer',
     nameFa: 'نگهبان سبز',
     roleFa: 'شکارچی گنج',
     perkFa: '۳۰٪ سکه بیشتر در هر مرحله',
+    skillNameFa: 'باران تیر',
+    skillDescFa: 'شلیک بادبزنی ۵ تیر زرین',
+    skillCooldown: 7.0,
     sprite: { col: 4, row: 9 },
     baseWeapon: 'sword',
     maxHp: 5,
@@ -448,6 +528,9 @@ export const HEROES: Record<HeroId, HeroDef> = {
     nameFa: 'بربر خشمگین',
     roleFa: 'مبارز بی‌باک',
     perkFa: 'تبر سریع‌تر و پرش بلندتر',
+    skillNameFa: 'خشم خونین',
+    skillDescFa: 'پرش سریع به جلو و کوبش زمین',
+    skillCooldown: 8.0,
     sprite: { col: 4, row: 7 },
     baseWeapon: 'battle_axe',
     maxHp: 6,
@@ -461,24 +544,30 @@ export const HEROES: Record<HeroId, HeroDef> = {
   sorceress: {
     id: 'sorceress',
     nameFa: 'ساحره یخین',
-    roleFa: 'جادوی منجمد',
-    perkFa: 'شروع با عصای یخین قدرتمند',
+    roleFa: 'جادوگر یخ (ضعیف اولیه)',
+    perkFa: 'شکننده در ابتدا · اوج قدرت با ارتقای جادو',
+    skillNameFa: 'طوفان یخ',
+    skillDescFa: 'موج یخی و پرتاب گلوله‌های سرد',
+    skillCooldown: 10.0,
     sprite: { col: 3, row: 8 },
     baseWeapon: 'frost_staff',
-    maxHp: 5,
-    speed: 99,
-    attackCooldown: 0.25,
-    dashCooldown: 0.85,
-    dashDistance: 60,
+    maxHp: 3,
+    speed: 90,
+    attackCooldown: 0.50,
+    dashCooldown: 1.05,
+    dashDistance: 52,
     accentColor: '#48f0d8',
-    price: 3000,
-    bonusPotions: 1,
+    price: 5500,
+    isMagic: true,
   },
   paladin: {
     id: 'paladin',
     nameFa: 'سردار دژ',
     roleFa: 'نگهبان رویین‌تن',
     perkFa: 'شمشیر پهن، ۷ جان و ۱ سپر اضافه',
+    skillNameFa: 'سپر مقدس',
+    skillDescFa: 'افزودن ۱ سپر + دفع دشمنان نزدیک',
+    skillCooldown: 13.0,
     sprite: { col: 1, row: 8 },
     baseWeapon: 'broadsword',
     maxHp: 7,
@@ -568,7 +657,90 @@ export const SHOP_UPGRADES: ShopUpgradeDef[] = [
     sprite: { col: 6, row: 8 },
     accentColor: '#6ab0ff',
   },
+  {
+    id: 'magic_power',
+    nameFa: 'تسلط جادو',
+    descFa: '+۲۲٪ آسیب و ۹٪ سرعت شلیک بیشتر (ویژه جادوگرها)',
+    maxLevel: 4,
+    costs: [280, 560, 980, 1600],
+    sprite: { col: 9, row: 10 },
+    accentColor: '#b97aff',
+  },
 ];
+
+export interface RelicDef {
+  id: RelicId;
+  nameFa: string;
+  descFa: string;
+  color: string;
+  sprite: SpriteCoord;
+}
+
+export const RELIC_ORDER: RelicId[] = [
+  'fire_blade',
+  'chain_lightning',
+  'vampiric',
+  'swift_boots',
+  'gold_magnet',
+  'iron_skin',
+];
+
+export const RELICS: Record<RelicId, RelicDef> = {
+  fire_blade: {
+    id: 'fire_blade',
+    nameFa: 'طلسم آتش',
+    descFa: '+۲۵٪ آسیب همه حملات',
+    color: '#feae34',
+    sprite: { col: 11, row: 8 },
+  },
+  chain_lightning: {
+    id: 'chain_lightning',
+    nameFa: 'رعد زنجیره‌ای',
+    descFa: 'ضربات به دشمن نزدیک جهش می‌کنند',
+    color: '#6ab0ff',
+    sprite: { col: 10, row: 10 },
+  },
+  vampiric: {
+    id: 'vampiric',
+    nameFa: 'نشان خون',
+    descFa: 'هر ۱۰ شکار = +۱ جان',
+    color: '#ff706d',
+    sprite: { col: 7, row: 9 },
+  },
+  swift_boots: {
+    id: 'swift_boots',
+    nameFa: 'چکمه باد',
+    descFa: '+۱۸٪ سرعت حرکت و جاخالی سریع‌تر',
+    color: '#52e3a4',
+    sprite: { col: 5, row: 9 },
+  },
+  gold_magnet: {
+    id: 'gold_magnet',
+    nameFa: 'آهنربای زر',
+    descFa: '+۴۰٪ سکه بیشتر در این نوبت',
+    color: '#fee761',
+    sprite: { col: 8, row: 10 },
+  },
+  iron_skin: {
+    id: 'iron_skin',
+    nameFa: 'پوست آهنین',
+    descFa: '+۱ سپر در شروع هر طبقه جدید',
+    color: '#c0cbdc',
+    sprite: { col: 6, row: 8 },
+  },
+};
+
+export function createDefaultStats(): ProfileLifetimeStats {
+  return {
+    totalChests: 0,
+    bossesDefeated: 0,
+    wheelsSpun: 0,
+    maxComboEver: 0,
+    perfectFloorsEver: 0,
+    dailyRunsCompleted: 0,
+    relicsCollected: 0,
+  };
+}
 
 export function createDefaultUserProfile(username: string): UserProfile {
   const now = new Date().toISOString();
@@ -588,11 +760,19 @@ export function createDefaultUserProfile(username: string): UserProfile {
       damage: 0,
       greed: 0,
       armor: 0,
+      magic_power: 0,
     },
     bestScore: 0,
     topScores: [],
     totalRuns: 0,
     totalKills: 0,
+    lastWheelDate: '',
+    questsDate: '',
+    questProgress: {},
+    claimedQuests: [],
+    unlockedAchievements: [],
+    claimedAchievements: [],
+    stats: createDefaultStats(),
     createdAt: now,
     updatedAt: now,
   };
@@ -676,12 +856,12 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     nameFa: 'عصای ارغوانی',
     sprite: { col: 9, row: 10 },
     kind: 'ranged',
-    damage: 17,
-    range: 190,
+    damage: 10,
+    range: 170,
     arcRad: 0.3,
-    knockback: 95,
-    cooldown: 0.28,
-    projectileSpeed: 240,
+    knockback: 65,
+    cooldown: 0.56,
+    projectileSpeed: 195,
     projectileColor: '#c77dff',
     tier: 1,
   },
@@ -690,12 +870,12 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     nameFa: 'عصای یخین',
     sprite: { col: 10, row: 10 },
     kind: 'ranged',
-    damage: 28,
-    range: 220,
+    damage: 14,
+    range: 195,
     arcRad: 0.3,
-    knockback: 135,
-    cooldown: 0.25,
-    projectileSpeed: 285,
+    knockback: 85,
+    cooldown: 0.50,
+    projectileSpeed: 220,
     projectileColor: '#48f0d8',
     tier: 3,
   },

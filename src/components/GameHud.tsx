@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
-import { Volume2, VolumeX, Pause, RotateCcw, RotateCw } from 'lucide-react';
+import { Volume2, VolumeX, Pause, RotateCcw, RotateCw, Zap } from 'lucide-react';
 import { ITEM_SPRITES } from '../game/tilemap';
-import { WEAPONS, type HudSnapshot } from '../game/types';
+import { RELICS, WEAPONS, type HudSnapshot } from '../game/types';
 import { SpriteIcon } from './SpriteIcon';
 
 interface GameHudProps {
@@ -13,6 +13,7 @@ interface GameHudProps {
   onTogglePause: () => void;
   onRestart: () => void;
   onUsePotion: () => void;
+  onUseSkill: () => void;
 }
 
 function HeartIcon({ state }: { state: 'full' | 'empty' }) {
@@ -59,6 +60,7 @@ export function GameHud({
   onTogglePause,
   onRestart,
   onUsePotion,
+  onUseSkill,
 }: GameHudProps) {
   const ghostBarRef = useRef<HTMLDivElement>(null);
   const bossPct = hud.bossMaxHp > 0 ? Math.max(0, Math.min(100, (hud.bossHp / hud.bossMaxHp) * 100)) : 0;
@@ -133,7 +135,61 @@ export function GameHud({
                 <span className="text-[10px] font-semibold text-[#c0cbdc]">Q</span>
               )}
             </button>
+
+            {/* Active Hero Skill [F] Slot */}
+            <button
+              type="button"
+              tabIndex={-1}
+              data-testid="hud-skill-btn"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onUseSkill();
+              }}
+              aria-label={`مهارت ویژه: ${hud.skillNameFa}`}
+              className={`dungeon-hud-plate pointer-events-auto relative flex cursor-pointer items-center gap-1 overflow-hidden rounded px-2 py-1 transition-transform active:scale-95 ${
+                hud.skillReadyRatio >= 0.99
+                  ? 'border-[#b97aff] text-[#fee761] opacity-100'
+                  : 'text-[#c0cbdc] opacity-75'
+              }`}
+            >
+              {hud.skillReadyRatio < 0.99 && (
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-y-0 right-0 bg-[#b97aff]/28"
+                  style={{ width: `${Math.round(hud.skillReadyRatio * 100)}%` }}
+                />
+              )}
+              <Zap className={`relative h-3.5 w-3.5 shrink-0 ${hud.skillReadyRatio >= 0.99 ? 'text-[#fee761]' : 'text-[#b97aff]'}`} />
+              <span className="relative hidden text-[11px] font-bold whitespace-nowrap sm:inline">
+                {hud.skillNameFa}
+              </span>
+              {!isTouchDevice && (
+                <span className="relative text-[10px] font-extrabold text-[#c0cbdc]">F</span>
+              )}
+            </button>
           </div>
+
+          {/* Collected Relics Strip */}
+          {hud.relics.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1" aria-label="طلسم‌های فعال">
+              {hud.relics.map((rid) => {
+                const def = RELICS[rid];
+                return (
+                  <div
+                    key={rid}
+                    title={`${def.nameFa}: ${def.descFa}`}
+                    className="dungeon-hud-plate pointer-events-auto flex items-center gap-1 rounded px-1.5 py-0.5"
+                    style={{ borderColor: def.color }}
+                  >
+                    <SpriteIcon coord={def.sprite} size={15} />
+                    <span className="hidden text-[10px] font-bold text-[#f8f3e9] md:inline">
+                      {def.nameFa}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {/* Center Top: Boss Health Bar (only when boss is alive) */}
@@ -221,7 +277,11 @@ export function GameHud({
           <div className="dungeon-hud-plate flex items-center gap-2 rounded px-2 py-1 text-xs font-bold sm:gap-3 sm:px-3 sm:text-sm">
             <span className="whitespace-nowrap text-[#c0cbdc]">
               <span className="hidden sm:inline">طبقه </span>
-              <span className="tabular-nums text-[#f8f3e9]">{hud.floor.toLocaleString('fa-IR')}/{hud.maxFloors.toLocaleString('fa-IR')}</span>
+              <span className="tabular-nums text-[#f8f3e9]">
+                {hud.gameMode === 'endless'
+                  ? `${hud.floor.toLocaleString('fa-IR')} ∞`
+                  : `${hud.floor.toLocaleString('fa-IR')}/${hud.maxFloors.toLocaleString('fa-IR')}`}
+              </span>
             </span>
             <span aria-hidden="true" className="text-[#52607c]">|</span>
             <span className="flex items-center gap-1 tabular-nums text-[#fee761]" aria-label={`سکه: ${hud.coins}`}>
@@ -248,6 +308,12 @@ export function GameHud({
                 </span>
               )}
             </div>
+          )}
+
+          {hud.gameMode === 'daily' && hud.dailyModifierLabel && (
+            <span className="text-stroke-sm text-[11px] font-extrabold text-[#52e3a4]">
+              چالش: {hud.dailyModifierLabel}
+            </span>
           )}
 
           {/* Live combo multiplier bar */}

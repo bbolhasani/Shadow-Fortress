@@ -1,0 +1,175 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net — default deny everything not explicitly permitted below
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ==================== GLOBAL PRIMITIVES ====================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidHeroId(h) {
+      return h is string && h in ['knight', 'scout', 'viking', 'wizard', 'archer', 'barbarian', 'sorceress', 'paladin'];
+    }
+
+    function isValidDateKey(s) {
+      return s is string && s.size() <= 16 && (s == '' || s.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'));
+    }
+
+    function isValidInventory(inv) {
+      return inv is map
+        && inv.keys().hasAll(['potion_red', 'potion_blue', 'potion_green', 'potion_swift'])
+        && inv.keys().hasOnly(['potion_red', 'potion_blue', 'potion_green', 'potion_swift'])
+        && inv.potion_red is int && inv.potion_red >= 0 && inv.potion_red <= 10
+        && inv.potion_blue is int && inv.potion_blue >= 0 && inv.potion_blue <= 10
+        && inv.potion_green is int && inv.potion_green >= 0 && inv.potion_green <= 10
+        && inv.potion_swift is int && inv.potion_swift >= 0 && inv.potion_swift <= 10;
+    }
+
+    function isValidUpgrades(upg) {
+      return upg is map
+        && upg.keys().hasAll(['max_hp', 'damage', 'greed', 'armor', 'magic_power'])
+        && upg.keys().hasOnly(['max_hp', 'damage', 'greed', 'armor', 'magic_power'])
+        && upg.max_hp is int && upg.max_hp >= 0 && upg.max_hp <= 3
+        && upg.damage is int && upg.damage >= 0 && upg.damage <= 3
+        && upg.greed is int && upg.greed >= 0 && upg.greed <= 3
+        && upg.armor is int && upg.armor >= 0 && upg.armor <= 2
+        && upg.magic_power is int && upg.magic_power >= 0 && upg.magic_power <= 4;
+    }
+
+    function isValidStats(st) {
+      return st is map
+        && st.keys().hasAll(['totalChests', 'bossesDefeated', 'wheelsSpun', 'maxComboEver', 'perfectFloorsEver', 'dailyRunsCompleted', 'relicsCollected'])
+        && st.keys().hasOnly(['totalChests', 'bossesDefeated', 'wheelsSpun', 'maxComboEver', 'perfectFloorsEver', 'dailyRunsCompleted', 'relicsCollected'])
+        && st.totalChests is int && st.totalChests >= 0 && st.totalChests <= 10000000
+        && st.bossesDefeated is int && st.bossesDefeated >= 0 && st.bossesDefeated <= 1000000
+        && st.wheelsSpun is int && st.wheelsSpun >= 0 && st.wheelsSpun <= 100000
+        && st.maxComboEver is int && st.maxComboEver >= 0 && st.maxComboEver <= 100000
+        && st.perfectFloorsEver is int && st.perfectFloorsEver >= 0 && st.perfectFloorsEver <= 100000
+        && st.dailyRunsCompleted is int && st.dailyRunsCompleted >= 0 && st.dailyRunsCompleted <= 100000
+        && st.relicsCollected is int && st.relicsCollected >= 0 && st.relicsCollected <= 1000000;
+    }
+
+    function isValidUserProfileDoc(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'walletCoins', 'unlockedHeroes', 'selectedHero',
+          'inventory', 'upgrades', 'bestScore', 'totalRuns', 'totalKills',
+          'lastWheelDate', 'questsDate', 'questProgress', 'claimedQuests',
+          'claimedAchievements', 'stats', 'topScores', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'walletCoins', 'unlockedHeroes', 'selectedHero',
+          'inventory', 'upgrades', 'bestScore', 'totalRuns', 'totalKills',
+          'lastWheelDate', 'questsDate', 'questProgress', 'claimedQuests',
+          'claimedAchievements', 'stats', 'topScores', 'createdAt', 'updatedAt'
+        ])
+        && data.uid is string && data.uid == request.auth.uid && data.uid == userId
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 40
+        && data.walletCoins is int && data.walletCoins >= 0 && data.walletCoins <= 10000000
+        && data.unlockedHeroes is list && data.unlockedHeroes.size() >= 1 && data.unlockedHeroes.size() <= 8
+        && data.unlockedHeroes[0] is string
+        && data.unlockedHeroes.hasOnly(['knight', 'scout', 'viking', 'wizard', 'archer', 'barbarian', 'sorceress', 'paladin'])
+        && isValidHeroId(data.selectedHero)
+        && isValidInventory(data.inventory)
+        && isValidUpgrades(data.upgrades)
+        && data.bestScore is int && data.bestScore >= 0 && data.bestScore <= 100000000
+        && data.totalRuns is int && data.totalRuns >= 0 && data.totalRuns <= 1000000
+        && data.totalKills is int && data.totalKills >= 0 && data.totalKills <= 100000000
+        && isValidDateKey(data.lastWheelDate)
+        && isValidDateKey(data.questsDate)
+        && data.questProgress is map && data.questProgress.keys().size() <= 10
+        && data.claimedQuests is list && data.claimedQuests.size() <= 10
+        && (data.claimedQuests.size() == 0 || data.claimedQuests[0] is string)
+        && data.claimedAchievements is list && data.claimedAchievements.size() <= 20
+        && (data.claimedAchievements.size() == 0 || data.claimedAchievements[0] is string)
+        && isValidStats(data.stats)
+        && data.topScores is list && data.topScores.size() <= 5
+        && (data.topScores.size() == 0 || data.topScores[0] is map)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLeaderboardDoc(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'bestScore', 'heroId', 'totalKills', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'bestScore', 'heroId', 'totalKills', 'updatedAt'])
+        && data.uid is string && data.uid == request.auth.uid && data.uid == userId
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 40
+        && data.bestScore is int && data.bestScore >= 0 && data.bestScore <= 100000000
+        && isValidHeroId(data.heroId)
+        && data.totalKills is int && data.totalKills >= 0 && data.totalKills <= 100000000
+        && data.updatedAt is timestamp;
+    }
+
+    // ==================== /users/{userId} (PRIVATE, NO PII) ====================
+    match /users/{userId} {
+      allow get: if isVerifiedUser() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if false;
+      allow delete: if false;
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserProfileDoc(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserProfileDoc(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'walletCoins', 'unlockedHeroes', 'selectedHero',
+          'inventory', 'upgrades', 'bestScore', 'totalRuns', 'totalKills',
+          'lastWheelDate', 'questsDate', 'questProgress', 'claimedQuests',
+          'claimedAchievements', 'stats', 'topScores', 'updatedAt'
+        ]);
+    }
+
+    // ==================== /leaderboard/{userId} (PUBLIC, NO PII) ====================
+    match /leaderboard/{userId} {
+      allow get: if isValidId(userId) && (resource == null || resource.data.bestScore >= 0);
+      allow list: if resource.data.bestScore >= 0;
+      allow delete: if false;
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidLeaderboardDoc(incoming(), userId)
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidLeaderboardDoc(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().bestScore >= existing().bestScore
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'bestScore', 'heroId', 'totalKills', 'updatedAt'
+        ]);
+    }
+  }
+}

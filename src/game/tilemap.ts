@@ -54,6 +54,7 @@ export const EARTH_VARIANTS: SpriteCoord[] = [
 
 export const PROP_SPRITES: Record<PropKind, SpriteCoord> = {
   barrel: { col: 10, row: 6 },
+  explosive_barrel: { col: 10, row: 6 },
   crate: { col: 3, row: 5 },
   table: { col: 0, row: 6 },
   stool: { col: 1, row: 6 },

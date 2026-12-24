@@ -1,10 +1,14 @@
-import { useState } from 'react';
-import { Lock, LogOut, RotateCw, ShoppingBag, Trophy, User, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Gift, Globe, Infinity as InfinityIcon, Lock, LogOut, RotateCw, ScrollText, ShoppingBag, Sparkles, Trophy, User, X } from 'lucide-react';
+import type { DailyChallengeInfo } from '../game/meta';
+import { fetchGlobalLeaderboard } from '../lib/cloudAccountService';
 import {
   HERO_ORDER,
   HEROES,
+  type GameMode,
   type HeroId,
   type HighScoreEntry,
+  type LeaderboardEntry,
   type UserProfile,
 } from '../game/types';
 import { SpriteIcon } from './SpriteIcon';
@@ -13,14 +17,21 @@ interface TitleOverlayProps {
   profile: UserProfile;
   isGuest: boolean;
   selectedHero: HeroId;
+  gameMode: GameMode;
+  dailyInfo: DailyChallengeInfo;
+  wheelReady: boolean;
+  claimableRewardsCount: number;
   bestScore: number;
   topScores: HighScoreEntry[];
   isTouchDevice?: boolean;
   forcedLandscape?: boolean;
   onToggleRotate?: () => void;
+  onChangeMode: (mode: GameMode) => void;
   onOpenAuth: () => void;
   onLogout: () => void;
   onOpenShop: () => void;
+  onOpenWheel: () => void;
+  onOpenQuests: () => void;
   onSelectHero: (id: HeroId) => void;
   onStart: () => void;
 }
@@ -46,18 +57,51 @@ export function TitleOverlay({
   profile,
   isGuest,
   selectedHero,
+  gameMode,
+  dailyInfo,
+  wheelReady,
+  claimableRewardsCount,
   bestScore,
   topScores,
   isTouchDevice = false,
   forcedLandscape = false,
   onToggleRotate,
+  onChangeMode,
   onOpenAuth,
   onLogout,
   onOpenShop,
+  onOpenWheel,
+  onOpenQuests,
   onSelectHero,
   onStart,
 }: TitleOverlayProps) {
   const [showRecords, setShowRecords] = useState(false);
+  const [recordsTab, setRecordsTab] = useState<'local' | 'global'>('global');
+  const [globalBoard, setGlobalBoard] = useState<LeaderboardEntry[]>([]);
+  const [boardLoading, setBoardLoading] = useState(false);
+  const [boardError, setBoardError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!showRecords || recordsTab !== 'global') return;
+    let active = true;
+    setBoardLoading(true);
+    setBoardError(null);
+    void fetchGlobalLeaderboard(20)
+      .then((rows) => {
+        if (!active) return;
+        setGlobalBoard(rows);
+      })
+      .catch(() => {
+        if (!active) return;
+        setBoardError('دریافت رده‌بندی جهانی ممکن نشد.');
+      })
+      .finally(() => {
+        if (active) setBoardLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [showRecords, recordsTab]);
 
   return (
     <div
@@ -161,6 +205,47 @@ export function TitleOverlay({
           >
             <ShoppingBag className="h-3.5 w-3.5" />
             فروشگاه
+          </button>
+
+          {/* Daily Lucky Wheel Button */}
+          <button
+            type="button"
+            data-testid="open-wheel-btn"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onOpenWheel();
+            }}
+            className={`dungeon-hud-plate relative flex cursor-pointer items-center gap-1.5 rounded px-2.5 py-1 text-xs font-bold hover:border-[#fee761] ${
+              wheelReady ? 'border-[#feae34] text-[#fee761]' : 'text-[#f8f3e9]'
+            }`}
+          >
+            <Gift className="h-3.5 w-3.5 text-[#feae34]" />
+            گردونه شانس
+            {wheelReady && (
+              <span
+                aria-hidden="true"
+                className="absolute -top-1 -left-1 h-2.5 w-2.5 animate-pulse rounded-full border border-[#3f2631] bg-[#52e3a4]"
+              />
+            )}
+          </button>
+
+          {/* Daily Quests & Achievements Button */}
+          <button
+            type="button"
+            data-testid="open-quests-btn"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onOpenQuests();
+            }}
+            className="dungeon-hud-plate relative flex cursor-pointer items-center gap-1.5 rounded px-2.5 py-1 text-xs font-bold text-[#f8f3e9] hover:border-[#fee761] hover:text-[#fee761]"
+          >
+            <ScrollText className="h-3.5 w-3.5 text-[#b97aff]" />
+            مأموریت‌ها
+            {claimableRewardsCount > 0 && (
+              <span className="absolute -top-1.5 -left-1.5 flex h-4 min-w-4 items-center justify-center rounded-full border border-[#3f2631] bg-[#e84537] px-1 text-[10px] font-black text-white">
+                {claimableRewardsCount.toLocaleString('fa-IR')}
+              </span>
+            )}
           </button>
 
           {/* Login / Profile Chip */}
@@ -286,6 +371,71 @@ export function TitleOverlay({
           })}
         </div>
 
+        {/* Game Mode Selector */}
+        <div className="pointer-events-auto flex flex-col items-center gap-1">
+          <div
+            className="dungeon-hud-plate flex items-center gap-1 rounded p-1"
+            role="group"
+            aria-label="حالت بازی"
+          >
+            <button
+              type="button"
+              data-testid="mode-campaign"
+              aria-pressed={gameMode === 'campaign'}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onChangeMode('campaign');
+              }}
+              className={`cursor-pointer rounded px-2.5 py-1 text-[11px] font-extrabold transition-colors sm:px-3 sm:text-xs ${
+                gameMode === 'campaign'
+                  ? 'bg-[#feae34] text-[#3f2631]'
+                  : 'text-[#c0cbdc] hover:text-[#f8f3e9]'
+              }`}
+            >
+              کمپین (۳۰ طبقه)
+            </button>
+            <button
+              type="button"
+              data-testid="mode-endless"
+              aria-pressed={gameMode === 'endless'}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onChangeMode('endless');
+              }}
+              className={`flex cursor-pointer items-center gap-1 rounded px-2.5 py-1 text-[11px] font-extrabold transition-colors sm:px-3 sm:text-xs ${
+                gameMode === 'endless'
+                  ? 'bg-[#b97aff] text-[#1f131b]'
+                  : 'text-[#c0cbdc] hover:text-[#f8f3e9]'
+              }`}
+            >
+              <InfinityIcon className="h-3.5 w-3.5" />
+              بی‌پایان
+            </button>
+            <button
+              type="button"
+              data-testid="mode-daily"
+              aria-pressed={gameMode === 'daily'}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onChangeMode('daily');
+              }}
+              className={`flex cursor-pointer items-center gap-1 rounded px-2.5 py-1 text-[11px] font-extrabold transition-colors sm:px-3 sm:text-xs ${
+                gameMode === 'daily'
+                  ? 'bg-[#52e3a4] text-[#1f131b]'
+                  : 'text-[#c0cbdc] hover:text-[#f8f3e9]'
+              }`}
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              چالش روزانه
+            </button>
+          </div>
+          {gameMode === 'daily' && (
+            <span className="text-stroke-sm text-[11px] font-bold text-[#52e3a4]">
+              {dailyInfo.titleFa}: {dailyInfo.descFa}
+            </span>
+          )}
+        </div>
+
         {/* Primary Start CTA */}
         <button
           type="button"
@@ -302,8 +452,8 @@ export function TitleOverlay({
         {/* Single flat borderless control-hint line */}
         <p className="text-stroke-sm text-center text-[11px] font-medium text-[#f8f3e9]/90 sm:text-xs [@media(max-height:460px)]:text-[10px]">
           {isTouchDevice
-            ? 'دسته چپ حرکت · دکمه‌های راست حمله، جاخالی و معجون'
-            : 'WASD یا جهت‌ها حرکت · کلیک چپ یا Space حمله · Shift جاخالی · Q معجون · Esc توقف'}
+            ? 'دسته چپ حرکت · دکمه‌های راست حمله، جاخالی، مهارت و معجون'
+            : 'WASD یا جهت‌ها حرکت · کلیک چپ/Space حمله · Shift جاخالی · F مهارت ویژه · Q معجون · Esc توقف'}
         </p>
 
         {/* Studio credit */}
@@ -312,7 +462,7 @@ export function TitleOverlay({
         </p>
       </div>
 
-      {/* Top-5 Hall of Fame Modal */}
+      {/* Hall of Fame & Global Leaderboard Modal */}
       {showRecords && (
         <div
           className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center overflow-y-auto bg-[#1f131b]/75 p-3 touch-pan-y sm:p-4"
@@ -341,7 +491,87 @@ export function TitleOverlay({
               </button>
             </div>
 
-            {topScores.length === 0 ? (
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                data-testid="records-tab-global"
+                onClick={() => setRecordsTab('global')}
+                className={`flex cursor-pointer items-center justify-center gap-1.5 rounded py-1.5 text-xs font-extrabold ${
+                  recordsTab === 'global' ? 'dungeon-btn-primary' : 'dungeon-hud-plate text-[#c0cbdc]'
+                }`}
+              >
+                <Globe className="h-3.5 w-3.5" />
+                رده‌بندی جهانی
+              </button>
+              <button
+                type="button"
+                data-testid="records-tab-local"
+                onClick={() => setRecordsTab('local')}
+                className={`flex cursor-pointer items-center justify-center gap-1.5 rounded py-1.5 text-xs font-extrabold ${
+                  recordsTab === 'local' ? 'dungeon-btn-primary' : 'dungeon-hud-plate text-[#c0cbdc]'
+                }`}
+              >
+                <Trophy className="h-3.5 w-3.5" />
+                رکوردهای من
+              </button>
+            </div>
+
+            {recordsTab === 'global' ? (
+              boardLoading ? (
+                <p className="py-6 text-center text-sm font-medium text-[#c0cbdc]">
+                  در حال دریافت رده‌بندی...
+                </p>
+              ) : boardError ? (
+                <p className="py-6 text-center text-xs font-bold text-[#ff9f9b]">
+                  {boardError}
+                </p>
+              ) : globalBoard.length === 0 ? (
+                <p className="py-6 text-center text-sm font-medium text-[#c0cbdc]">
+                  هنوز بازیکنی در جدول جهانی ثبت نشده است. با ورود به حساب گوگل اولین نفر باشید!
+                </p>
+              ) : (
+                <ol className="flex max-h-72 flex-col gap-2 overflow-y-auto pl-0.5 touch-pan-y">
+                  {globalBoard.map((entry, idx) => {
+                    const hero = HEROES[entry.heroId] ?? HEROES.knight;
+                    return (
+                      <li
+                        key={`${entry.username}-${idx}`}
+                        className="flex items-center justify-between border-b border-[#3f2631] pb-2 last:border-b-0"
+                      >
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <span
+                            className={`font-display w-5 shrink-0 text-center text-lg tabular-nums ${
+                              idx === 0
+                                ? 'text-[#fee761]'
+                                : idx === 1
+                                ? 'text-[#d5e9ff]'
+                                : idx === 2
+                                ? 'text-[#feae34]'
+                                : 'text-[#c0cbdc]'
+                            }`}
+                          >
+                            {(idx + 1).toLocaleString('fa-IR')}
+                          </span>
+                          <SpriteIcon coord={hero.sprite} size={26} />
+                          <div className="flex min-w-0 flex-col">
+                            <span className="truncate text-sm font-bold text-[#f8f3e9]">
+                              {entry.username}
+                            </span>
+                            <span className="text-[11px] font-medium text-[#c0cbdc]">
+                              {hero.nameFa} · {entry.totalKills.toLocaleString('fa-IR')} شکار
+                            </span>
+                          </div>
+                        </div>
+
+                        <span className="font-display shrink-0 text-xl tabular-nums text-[#fee761]">
+                          {entry.bestScore.toLocaleString('fa-IR')}
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ol>
+              )
+            ) : topScores.length === 0 ? (
               <p className="py-6 text-center text-sm font-medium text-[#c0cbdc]">
                 هنوز رکوردی ثبت نشده است. اولین بازی را شروع کنید!
               </p>

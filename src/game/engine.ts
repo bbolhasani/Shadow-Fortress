@@ -29,10 +29,12 @@ import {
   TILE_SPRITES,
   type TileSheetAssets,
 } from './tilemap';
+import { generateMerchantOffers, getDailyChallengeInfo, type DailyChallengeInfo } from './meta';
 import {
   ENEMY_DEFS,
   HEROES,
   MAX_FLOORS,
+  RELICS,
   WEAPONS,
   WORLD_TILE,
   type ChestEntity,
@@ -40,10 +42,13 @@ import {
   type EnemyKind,
   type FloatingNumber,
   type FloorData,
+  type GameMode,
   type GamePhase,
   type HeroId,
   type HighScoreEntry,
   type ConsumableId,
+  type MerchantOffer,
+  type RelicId,
   type RunLoadout,
   type RunRank,
   type HudSnapshot,
@@ -101,6 +106,8 @@ export class DungeonEngine {
 
   // Game state machine
   private phase: GamePhase = 'title';
+  private gameMode: GameMode = 'campaign';
+  private dailyInfo: DailyChallengeInfo | null = null;
   private introActive = false;
   private heroId: HeroId = 'knight';
   private floorNumber = 1;
@@ -111,6 +118,9 @@ export class DungeonEngine {
   private pendingGameOver = false;
   private bannerMessage: string | null = null;
   private bannerTimer = 0;
+  private merchantOpen = false;
+  private merchantOffers: MerchantOffer[] = [];
+  private lastMerchantFloor = 0;
 
   // Player state
   private px = 0;
@@ -126,8 +136,15 @@ export class DungeonEngine {
   private pCoins = 0;
   private pSyncedCoins = 0;
   private pDamageMult = 1;
+  private pMagicDamageMult = 1;
+  private pMagicCooldownMult = 1;
   private pSpeedMult = 1;
   private pCoinMult = 1;
+  private pRelics: RelicId[] = [];
+  private pVampiricKills = 0;
+  private pChestsOpened = 0;
+  private pBossesDefeated = 0;
+  private pSkillCooldown = 0;
   private pConsumedItems: ConsumableId[] = [];
   private pWeapon: WeaponId = 'sword';
   private onRunFinished: ((summary: {
@@ -140,6 +157,13 @@ export class DungeonEngine {
     heroId: HeroId;
     rank: RunRank;
     consumedItems: ConsumableId[];
+    chestsOpened: number;
+    bossesDefeated: number;
+    relicsCollected: number;
+    perfectFloors: number;
+    floorsCleared: number;
+    maxCombo: number;
+    dailyCompleted: boolean;
   }) => void) | null = null;
   private pHitFlash = 0;
   private pInvuln = 0;
@@ -321,6 +345,13 @@ export class DungeonEngine {
       heroId: HeroId;
       rank: RunRank;
       consumedItems: ConsumableId[];
+      chestsOpened: number;
+      bossesDefeated: number;
+      relicsCollected: number;
+      perfectFloors: number;
+      floorsCleared: number;
+      maxCombo: number;
+      dailyCompleted: boolean;
     }) => void
   ): void {
     this.onRunFinished = cb;
@@ -332,14 +363,27 @@ export class DungeonEngine {
     this.keysHeld.clear();
     this.mouseDown = false;
 
+    this.gameMode = loadout?.gameMode ?? 'campaign';
+    this.dailyInfo = this.gameMode === 'daily' ? getDailyChallengeInfo() : null;
+    this.merchantOpen = false;
+    this.merchantOffers = [];
+    this.lastMerchantFloor = 0;
+
     const stats = getInitialHeroStats(this.heroId);
     this.pHp = loadout ? loadout.maxHp : stats.maxHp;
     this.pMaxHp = loadout ? loadout.maxHp : stats.maxHp;
     this.pShield = loadout ? loadout.shield : 1;
     this.pPotions = loadout ? loadout.potions : 1;
     this.pDamageMult = loadout ? loadout.damageMult : 1;
+    this.pMagicDamageMult = loadout ? loadout.magicDamageMult : 1;
+    this.pMagicCooldownMult = loadout ? loadout.magicCooldownMult : 1;
     this.pSpeedMult = loadout ? loadout.speedMult : 1;
     this.pCoinMult = loadout ? loadout.coinMult : 1;
+    this.pRelics = [];
+    this.pVampiricKills = 0;
+    this.pChestsOpened = 0;
+    this.pBossesDefeated = 0;
+    this.pSkillCooldown = 0;
     this.pConsumedItems = loadout ? [...loadout.consumedItems] : [];
     this.pCoins = 0;
     this.pSyncedCoins = 0;
@@ -431,11 +475,19 @@ export class DungeonEngine {
             damageTaken: this.damageTaken,
           }),
           consumedItems: consumed,
+          chestsOpened: this.pChestsOpened,
+          bossesDefeated: this.pBossesDefeated,
+          relicsCollected: this.pRelics.length,
+          perfectFloors: this.perfectFloors,
+          floorsCleared: this.floorsCleared,
+          maxCombo: this.maxCombo,
+          dailyCompleted: false,
         });
       }
     }
     this.keysHeld.clear();
     this.mouseDown = false;
+    this.merchantOpen = false;
     this.phase = 'title';
     this.pendingGameOver = false;
     this.syncBodyState();
@@ -458,6 +510,209 @@ export class DungeonEngine {
     this.spawnFloater(this.px, this.py - 10, `+${heal} جان`, '#52e3a4', false);
     this.spawnBurst(this.px, this.py, '#ff706d', 12, 48, 80);
     this.emitHud(true);
+  }
+
+  public useSpecialSkill(): void {
+    if (this.phase !== 'playing' || this.merchantOpen || this.pSkillCooldown > 0) return;
+    const heroDef = HEROES[this.heroId];
+    this.pSkillCooldown = heroDef.skillCooldown;
+    this.sound.playSkill();
+    this.trauma = Math.min(1, this.trauma + 0.36);
+
+    const dmgBoost = this.getEffectiveDamageMult(this.pWeapon);
+    if (this.heroId === 'knight') {
+      this.pShield = Math.min(4, this.pShield + 1);
+      this.spawnBurst(this.px, this.py, '#6ab0ff', 22, 95, 60);
+      for (const e of this.enemies) {
+        if (e.state === 'ko') continue;
+        const d = Math.hypot(e.x - this.px, e.y - this.py);
+        if (d < 78) {
+          const kb = normalizeVec(e.x - this.px, e.y - this.py);
+          this.damageEnemy(e, Math.round(28 * dmgBoost), kb.x * 280, kb.y * 280, true);
+        }
+      }
+      this.spawnFloater(this.px, this.py - 16, 'موج سپر!', '#6ab0ff', true);
+    } else if (this.heroId === 'scout') {
+      for (const off of [-0.22, 0, 0.22]) {
+        const a = this.pAimAngle + off;
+        this.projectiles.push({
+          id: this.nextEntityId++,
+          fromPlayer: true,
+          x: this.px + Math.cos(a) * 10,
+          y: this.py + Math.sin(a) * 10,
+          vx: Math.cos(a) * 320,
+          vy: Math.sin(a) * 320,
+          radius: 3.5,
+          damage: Math.round(26 * dmgBoost),
+          color: '#52e3a4',
+          coreColor: '#ffffff',
+          life: 0.9,
+          maxLife: 0.9,
+          knockback: 140,
+        });
+      }
+      this.spawnFloater(this.px, this.py - 16, 'تیغ‌های سایه!', '#52e3a4', true);
+    } else if (this.heroId === 'viking' || this.heroId === 'barbarian') {
+      this.slashes.push({
+        x: this.px,
+        y: this.py,
+        angle: 0,
+        arcRad: Math.PI * 2,
+        range: 54,
+        color: this.heroId === 'barbarian' ? '#ff706d' : '#feae34',
+        life: 0.26,
+        maxLife: 0.26,
+        direction: 1,
+      });
+      if (this.heroId === 'barbarian') {
+        this.pvx += Math.cos(this.pAimAngle) * 190;
+        this.pvy += Math.sin(this.pAimAngle) * 190;
+      }
+      this.spawnBurst(this.px, this.py, '#feae34', 24, 110, 90);
+      for (const e of this.enemies) {
+        if (e.state === 'ko') continue;
+        if (Math.hypot(e.x - this.px, e.y - this.py) < 62) {
+          const kb = normalizeVec(e.x - this.px, e.y - this.py);
+          this.damageEnemy(e, Math.round(46 * dmgBoost), kb.x * 260, kb.y * 260, true);
+        }
+      }
+      this.spawnFloater(this.px, this.py - 16, heroDef.skillNameFa + '!', '#feae34', true);
+    } else if (this.heroId === 'archer') {
+      for (const off of [-0.36, -0.18, 0, 0.18, 0.36]) {
+        const a = this.pAimAngle + off;
+        this.projectiles.push({
+          id: this.nextEntityId++,
+          fromPlayer: true,
+          x: this.px + Math.cos(a) * 10,
+          y: this.py + Math.sin(a) * 10,
+          vx: Math.cos(a) * 300,
+          vy: Math.sin(a) * 300,
+          radius: 3.5,
+          damage: Math.round(22 * dmgBoost),
+          color: '#fee761',
+          coreColor: '#ffffff',
+          life: 1.0,
+          maxLife: 1.0,
+          knockback: 120,
+        });
+      }
+      this.spawnFloater(this.px, this.py - 16, 'باران تیر!', '#fee761', true);
+    } else if (this.heroId === 'wizard') {
+      for (let i = 0; i < 6; i++) {
+        const a = this.pAimAngle + (Math.PI * 2 * i) / 6;
+        this.projectiles.push({
+          id: this.nextEntityId++,
+          fromPlayer: true,
+          x: this.px + Math.cos(a) * 10,
+          y: this.py + Math.sin(a) * 10,
+          vx: Math.cos(a) * 230,
+          vy: Math.sin(a) * 230,
+          radius: 4.5,
+          damage: Math.round(20 * dmgBoost),
+          color: '#c77dff',
+          coreColor: '#fff5ff',
+          life: 0.95,
+          maxLife: 0.95,
+          knockback: 120,
+        });
+      }
+      this.spawnFloater(this.px, this.py - 16, 'حلقه آتش!', '#c77dff', true);
+    } else if (this.heroId === 'sorceress') {
+      this.spawnBurst(this.px, this.py, '#48f0d8', 26, 110, 60);
+      for (let i = 0; i < 8; i++) {
+        const a = (Math.PI * 2 * i) / 8;
+        this.projectiles.push({
+          id: this.nextEntityId++,
+          fromPlayer: true,
+          x: this.px + Math.cos(a) * 10,
+          y: this.py + Math.sin(a) * 10,
+          vx: Math.cos(a) * 240,
+          vy: Math.sin(a) * 240,
+          radius: 4,
+          damage: Math.round(18 * dmgBoost),
+          color: '#48f0d8',
+          coreColor: '#ffffff',
+          life: 0.9,
+          maxLife: 0.9,
+          knockback: 130,
+        });
+      }
+      this.spawnFloater(this.px, this.py - 16, 'طوفان یخ!', '#48f0d8', true);
+    } else if (this.heroId === 'paladin') {
+      this.pShield = Math.min(5, this.pShield + 1);
+      if (this.pHp < this.pMaxHp) this.pHp += 1;
+      this.spawnBurst(this.px, this.py, '#fee761', 26, 100, 50);
+      for (const e of this.enemies) {
+        if (e.state === 'ko') continue;
+        const d = Math.hypot(e.x - this.px, e.y - this.py);
+        if (d < 84) {
+          const kb = normalizeVec(e.x - this.px, e.y - this.py);
+          this.damageEnemy(e, Math.round(24 * dmgBoost), kb.x * 290, kb.y * 290, true);
+        }
+      }
+      this.spawnFloater(this.px, this.py - 16, 'سپر مقدس!', '#fee761', true);
+    }
+    this.emitHud(true);
+  }
+
+  public buyMerchantOffer(offerId: string): void {
+    const offer = this.merchantOffers.find((o) => o.id === offerId);
+    if (!offer || offer.bought) return;
+    if (this.pCoins < offer.cost) {
+      this.spawnFloater(this.px, this.py - 12, 'سکه کافی نیست', '#ff706d', false);
+      return;
+    }
+    this.pCoins -= offer.cost;
+    offer.bought = true;
+    this.sound.playChestOpen();
+
+    if (offer.kind === 'heal') {
+      this.pHp = Math.min(this.pMaxHp, this.pHp + 2);
+    } else if (offer.kind === 'shield') {
+      this.pShield = Math.min(5, this.pShield + 1);
+    } else if (offer.kind === 'potion_red') {
+      this.pPotions = Math.min(5, this.pPotions + 1);
+    } else if (offer.kind === 'weapon_upgrade') {
+      this.pWeapon = getNextWeaponUpgrade(this.heroId, this.pWeapon);
+    } else if (offer.kind === 'relic' && offer.relicId) {
+      this.grantRelic(offer.relicId);
+    }
+    this.emitHud(true);
+  }
+
+  public closeMerchantAndAdvance(): void {
+    if (!this.merchantOpen) return;
+    this.merchantOpen = false;
+    this.floorTransitionTimer = 0.35;
+    this.emitHud(true);
+  }
+
+  private getEffectiveDamageMult(weaponId: WeaponId): number {
+    const isMagic = weaponId === 'wizard_staff' || weaponId === 'frost_staff';
+    let mult = this.pDamageMult * (isMagic ? this.pMagicDamageMult : 1);
+    if (this.pRelics.includes('fire_blade')) mult *= 1.25;
+    if (this.dailyInfo?.modifier === 'double_damage') mult *= 1.35;
+    return mult;
+  }
+
+  private grantRelic(relicId: RelicId): void {
+    if (!this.pRelics.includes(relicId)) {
+      this.pRelics.push(relicId);
+      const def = RELICS[relicId];
+      if (relicId === 'gold_magnet') {
+        this.pCoinMult *= 1.4;
+      } else if (relicId === 'swift_boots') {
+        this.pSpeedMult *= 1.18;
+      } else if (relicId === 'iron_skin') {
+        this.pShield = Math.min(5, this.pShield + 1);
+      }
+      this.sound.playChestOpen();
+      this.spawnFloater(this.px, this.py - 14, `طلسم: ${def.nameFa}!`, def.color, true);
+      this.emitHud(true);
+    } else {
+      this.pCoins += 25;
+      this.spawnFloater(this.px, this.py - 12, '+۲۵ سکه (طلسم تکراری)', '#fee761', false);
+    }
   }
 
   public setTouchMode(enabled: boolean): void {
@@ -586,13 +841,30 @@ export class DungeonEngine {
       heroId: this.heroId,
       rank,
       consumedItems: consumed,
+      chestsOpened: this.pChestsOpened,
+      bossesDefeated: this.pBossesDefeated,
+      relicsCollected: this.pRelics.length,
+      perfectFloors: this.perfectFloors,
+      floorsCleared: this.floorsCleared,
+      maxCombo: this.maxCombo,
+      dailyCompleted: this.gameMode === 'daily',
     });
   }
 
   private loadFloor(floorNum: number, forTitleDemo: boolean): void {
     this.floorNumber = floorNum;
-    const runSeed = forTitleDemo ? 1007 + 7919 : Math.floor(Math.random() * 900000) + floorNum * 7919;
-    this.floor = generateFloor(floorNum, runSeed);
+    const runSeed = forTitleDemo
+      ? 1007 + 7919
+      : this.dailyInfo
+      ? this.dailyInfo.seed + floorNum * 7919
+      : Math.floor(Math.random() * 900000) + floorNum * 7919;
+    this.floor = generateFloor(floorNum, runSeed, {
+      extraTraps: this.dailyInfo?.modifier === 'extra_traps',
+      goldenRun: this.dailyInfo?.modifier === 'golden_run',
+    });
+    if (!forTitleDemo && this.pRelics.includes('iron_skin')) {
+      this.pShield = Math.min(5, Math.max(this.pShield, 1));
+    }
     this.doorOpen = false;
     this.enemies = [];
     this.projectiles = [];
@@ -773,6 +1045,9 @@ export class DungeonEngine {
       if (code === 'KeyQ' || code === 'KeyH') {
         this.usePotion();
       }
+      if (code === 'KeyF') {
+        this.useSpecialSkill();
+      }
       if (code === 'KeyE') {
         this.tryInteractChests();
       }
@@ -913,12 +1188,17 @@ export class DungeonEngine {
       return;
     }
 
+    // Merchant modal pauses combat until player finishes shopping
+    if (this.merchantOpen) {
+      return;
+    }
+
     // Floor transition fade beat
     if (this.floorTransitionTimer > 0) {
       this.floorTransitionTimer -= dt;
       if (this.floorTransitionTimer <= 0) {
         const nextFloor = this.floorNumber + 1;
-        if (nextFloor > MAX_FLOORS) {
+        if (this.gameMode !== 'endless' && nextFloor > MAX_FLOORS) {
           this.commitRunToHallOfFame(true);
           this.phase = 'victory';
           this.syncBodyState();
@@ -968,6 +1248,7 @@ export class DungeonEngine {
 
     this.updatePlayer(simDt);
     this.updateEnemies(simDt);
+    this.updateTraps(simDt);
     this.updateProjectiles(simDt);
     this.updatePickups(simDt);
     this.updateChests(simDt);
@@ -1020,6 +1301,7 @@ export class DungeonEngine {
     this.pAttackCooldown = Math.max(0, this.pAttackCooldown - dt);
     this.pAttackAnim = Math.max(0, this.pAttackAnim - dt);
     this.pDashCooldown = Math.max(0, this.pDashCooldown - dt);
+    this.pSkillCooldown = Math.max(0, this.pSkillCooldown - dt);
     this.pAttackBuffer = Math.max(0, this.pAttackBuffer - dt);
     this.pDashBuffer = Math.max(0, this.pDashBuffer - dt);
 
@@ -1068,7 +1350,7 @@ export class DungeonEngine {
     // Dash buffering
     if (this.pDashBuffer > 0 && this.pDashCooldown <= 0 && this.pDashTimer <= 0) {
       this.pDashBuffer = 0;
-      this.pDashCooldown = heroDef.dashCooldown;
+      this.pDashCooldown = heroDef.dashCooldown * (this.pRelics.includes('swift_boots') ? 0.78 : 1);
       this.pDashTimer = 0.16;
       this.pInvuln = Math.max(this.pInvuln, 0.24);
       const d = dir.x !== 0 || dir.y !== 0 ? dir : { x: Math.cos(this.pAimAngle), y: Math.sin(this.pAimAngle) };
@@ -1152,20 +1434,34 @@ export class DungeonEngine {
       this.performPlayerAttack(weaponDef.id);
     }
 
-    // Walk into open exit door to descend!
+    // Walk into open exit door to descend (trigger Mysterious Merchant every 3rd cleared floor!)
     if (this.doorOpen) {
       const doorDist = Math.hypot(this.px - this.floor.exitDoorWorld.x, this.py - this.floor.exitDoorWorld.y);
       if (doorDist < 15) {
         this.sound.playDoorUnlock();
-        this.floorTransitionTimer = 0.45;
+        const shouldOpenMerchant =
+          this.floorNumber % 3 === 0 &&
+          this.lastMerchantFloor !== this.floorNumber &&
+          (this.gameMode === 'endless' || this.floorNumber < MAX_FLOORS);
+        if (shouldOpenMerchant) {
+          this.lastMerchantFloor = this.floorNumber;
+          this.merchantOffers = generateMerchantOffers(this.floorNumber, this.pRelics);
+          this.merchantOpen = true;
+          this.keysHeld.clear();
+          this.mouseDown = false;
+          this.emitHud(true);
+        } else {
+          this.floorTransitionTimer = 0.45;
+        }
       }
     }
   }
 
   private performPlayerAttack(weaponId: WeaponId): void {
     const w = WEAPONS[weaponId];
-    this.pAttackCooldown = w.cooldown;
-    this.pAttackAnim = Math.min(0.24, w.cooldown * 0.85);
+    const isMagic = w.id === 'wizard_staff' || w.id === 'frost_staff';
+    this.pAttackCooldown = isMagic ? w.cooldown * this.pMagicCooldownMult : w.cooldown;
+    this.pAttackAnim = Math.min(0.24, this.pAttackCooldown * 0.85);
     this.pAttackSwingDir = this.pAttackSwingDir === 1 ? -1 : 1;
 
     this.pSquashX = 1.18;
@@ -1204,7 +1500,7 @@ export class DungeonEngine {
         if (e.state === 'ko') continue;
         if (isPointInArc(this.px, this.py, this.pAimAngle, w.arcRad, w.range, e.x, e.y, e.radius)) {
           const { damage, isCrit } = calculateAttackDamage(
-            Math.round(w.damage * this.pDamageMult),
+            Math.round(w.damage * this.getEffectiveDamageMult(w.id)),
             this.comboCount,
             Math.random()
           );
@@ -1325,6 +1621,37 @@ export class DungeonEngine {
       e.hasToken = false;
       e.vz = 55;
       this.killsTotal++;
+      if (e.kind === 'boss') this.pBossesDefeated++;
+
+      // Vampiric relic heals 1 HP every 10 kills
+      if (this.pRelics.includes('vampiric')) {
+        this.pVampiricKills++;
+        if (this.pVampiricKills >= 10) {
+          this.pVampiricKills = 0;
+          if (this.pHp < this.pMaxHp) {
+            this.pHp++;
+            this.spawnFloater(this.px, this.py - 12, '+۱ خون', '#ff706d', false);
+          }
+        }
+      }
+
+      // Chain Lightning relic arcs damage to a nearby living enemy
+      if (this.pRelics.includes('chain_lightning')) {
+        const arcTarget = this.enemies.find(
+          (other) =>
+            other.id !== e.id &&
+            other.state !== 'ko' &&
+            Math.hypot(other.x - e.x, other.y - e.y) < 76
+        );
+        if (arcTarget) {
+          arcTarget.hp -= Math.max(4, Math.round(dmg * 0.45));
+          arcTarget.hitFlash = 0.08;
+          this.spawnBurst(arcTarget.x, arcTarget.y, '#6ab0ff', 7, 50, 60);
+          if (arcTarget.hp <= 0) {
+            arcTarget.hp = 1; // let next hit cleanly finish KO without infinite recursion
+          }
+        }
+      }
 
       const def = ENEMY_DEFS[e.kind];
       const gain = calculateScoreGain(def.scoreValue, this.comboCount, this.floorNumber);
@@ -1366,19 +1693,45 @@ export class DungeonEngine {
     prop.hp -= dmg;
     prop.hitFlash = 0.08;
     this.sound.playHit(false);
-    this.spawnBurst(prop.x, prop.y, '#c9884f', 5, 45, 110);
+    this.spawnBurst(prop.x, prop.y, prop.kind === 'explosive_barrel' ? '#ff706d' : '#c9884f', 5, 45, 110);
     if (prop.hp <= 0) {
-      this.sound.playBarrelBreak();
+      const bx = prop.x;
+      const by = prop.y;
+      const isExplosive = prop.kind === 'explosive_barrel';
       this.floor.props.splice(idx, 1);
-      this.spawnBurst(prop.x, prop.y, '#8c5332', 14, 75, 150);
-      this.addScore(15);
-      const r = Math.random();
-      if (r < 0.42) {
-        this.spawnPickup('coin', prop.x, prop.y, 1);
-      } else if (r < 0.56) {
-        this.spawnPickup('heart', prop.x, prop.y, 1);
-      } else if (r < 0.64) {
-        this.spawnPickup('potion_blue', prop.x, prop.y, 1);
+
+      if (isExplosive) {
+        this.sound.playExplosion();
+        this.trauma = Math.min(1, this.trauma + 0.65);
+        this.hitstop = 0.05;
+        this.spawnBurst(bx, by, '#feae34', 28, 125, 80);
+        this.spawnBurst(bx, by, '#ff706d', 18, 95, 110);
+        this.spawnFloater(bx, by - 12, 'بوم!', '#fee761', true);
+        // AoE blast damages enemies heavily
+        for (const e of this.enemies) {
+          if (e.state === 'ko') continue;
+          const d = Math.hypot(e.x - bx, e.y - by);
+          if (d < 56) {
+            const kb = normalizeVec(e.x - bx, e.y - by);
+            this.damageEnemy(e, 65, kb.x * 260, kb.y * 260, true);
+          }
+        }
+        // Warn/push player lightly if standing right on top of the explosive barrel
+        if (Math.hypot(this.px - bx, this.py - by) < 34) {
+          this.hurtPlayer(1, bx, by);
+        }
+      } else {
+        this.sound.playBarrelBreak();
+        this.spawnBurst(bx, by, '#8c5332', 14, 75, 150);
+        this.addScore(15);
+        const r = Math.random();
+        if (r < 0.42) {
+          this.spawnPickup('coin', bx, by, 1);
+        } else if (r < 0.56) {
+          this.spawnPickup('heart', bx, by, 1);
+        } else if (r < 0.64) {
+          this.spawnPickup('potion_blue', bx, by, 1);
+        }
       }
     }
   }
@@ -1407,6 +1760,7 @@ export class DungeonEngine {
       return;
     }
 
+    this.pChestsOpened++;
     this.sound.playChestOpen();
     this.triggerBonusLabel('گنج', 120, chest.x, chest.y - 20, '#fee761');
     this.spawnBurst(chest.x, chest.y, '#fee761', 18, 72, 130);
@@ -1420,6 +1774,9 @@ export class DungeonEngine {
     } else if (chest.reward === 'potion_blue') {
       this.spawnPickup('potion_blue', chest.x, chest.y, 1);
       this.spawnFloater(chest.x, chest.y - 12, 'معجون سپر!', '#6ab0ff', false);
+    } else if (chest.reward === 'relic' && chest.relicId) {
+      this.spawnPickup('relic', chest.x, chest.y, 1, undefined, chest.relicId);
+      this.spawnFloater(chest.x, chest.y - 12, RELICS[chest.relicId].nameFa, RELICS[chest.relicId].color, true);
     } else if (chest.reward === 'weapon_upgrade') {
       const upgraded = getNextWeaponUpgrade(this.heroId, this.pWeapon);
       this.spawnPickup('weapon', chest.x, chest.y, 1, upgraded);
@@ -1432,7 +1789,8 @@ export class DungeonEngine {
     x: number,
     y: number,
     value: number,
-    weaponId?: WeaponId
+    weaponId?: WeaponId,
+    relicId?: RelicId
   ): void {
     const a = Math.random() * Math.PI * 2;
     const sp = 28 + Math.random() * 44;
@@ -1448,6 +1806,7 @@ export class DungeonEngine {
       life: 16,
       value,
       weaponId,
+      relicId,
     });
   }
 
@@ -1674,7 +2033,8 @@ export class DungeonEngine {
         }
 
         const nm = normalizeVec(moveX, moveY);
-        const speedMult = e.kind === 'boss' && e.bossPhase === 2 ? 1.25 : 1;
+        const dailySpeedBoost = this.dailyInfo?.modifier === 'fast_enemies' ? 1.25 : 1;
+        const speedMult = (e.kind === 'boss' && e.bossPhase === 2 ? 1.25 : 1) * dailySpeedBoost;
         const accel = 1 - Math.exp(-8 * dt);
         e.vx += (nm.x * def.speed * speedMult - e.vx) * accel;
         e.vy += (nm.y * def.speed * speedMult - e.vy) * accel;
@@ -1784,7 +2144,7 @@ export class DungeonEngine {
           if (e.state === 'ko') continue;
           if (Math.hypot(e.x - pr.x, e.y - pr.y) < e.radius + pr.radius) {
             const { damage, isCrit } = calculateAttackDamage(
-              Math.round(pr.damage * this.pDamageMult),
+              Math.round(pr.damage * this.getEffectiveDamageMult(this.pWeapon)),
               this.comboCount,
               Math.random()
             );
@@ -1897,10 +2257,33 @@ export class DungeonEngine {
           this.pWeapon = pk.weaponId;
           this.sound.playChestOpen();
           this.spawnFloater(pk.x, pk.y - 10, `سلاح جدید: ${WEAPONS[pk.weaponId].nameFa}`, '#fee761', true);
+        } else if (pk.kind === 'relic' && pk.relicId) {
+          this.grantRelic(pk.relicId);
         }
         this.saveBestScore();
         this.pickups.splice(i, 1);
         this.emitHud(true);
+      }
+    }
+  }
+
+  private updateTraps(_dt: number): void {
+    for (const trap of this.floor.traps) {
+      const t = (this.worldTime + trap.phaseOffset) % trap.period;
+      if (t < trap.period * 0.52) trap.state = 'idle';
+      else if (t < trap.period * 0.72) trap.state = 'warn';
+      else trap.state = 'active';
+
+      if (trap.state === 'active') {
+        if (Math.hypot(this.px - trap.x, this.py - trap.y) < 8.5 && this.pDashTimer <= 0) {
+          this.hurtPlayer(1, trap.x, trap.y);
+        }
+        for (const e of this.enemies) {
+          if (e.state === 'ko' || e.kind === 'ghost' || e.kind === 'bat') continue;
+          if (e.hitFlash <= 0 && Math.hypot(e.x - trap.x, e.y - trap.y) < 9.5) {
+            this.damageEnemy(e, 14, 0, 0, false);
+          }
+        }
       }
     }
   }
@@ -2138,8 +2521,10 @@ export class DungeonEngine {
       damageTaken: this.damageTaken,
     });
 
+    const skillRatio = Math.max(0, Math.min(1, 1 - this.pSkillCooldown / heroDef.skillCooldown));
     const key = [
       this.phase,
+      this.gameMode,
       this.heroId,
       this.pHp,
       this.pMaxHp,
@@ -2154,6 +2539,10 @@ export class DungeonEngine {
       this.doorOpen ? 1 : 0,
       this.pWeapon,
       Math.round(dashRatio * 10),
+      Math.round(skillRatio * 10),
+      this.pRelics.join(','),
+      this.merchantOpen ? 1 : 0,
+      this.merchantOffers.filter((o) => o.bought).length,
       this.sound.isMuted() ? 1 : 0,
       boss ? boss.hp : 0,
       this.comboCount,
@@ -2167,6 +2556,8 @@ export class DungeonEngine {
 
     this.onHudUpdate({
       phase: this.phase,
+      gameMode: this.gameMode,
+      dailyModifierLabel: this.dailyInfo ? this.dailyInfo.titleFa : null,
       heroId: this.heroId,
       hp: this.pHp,
       maxHp: this.pMaxHp,
@@ -2178,13 +2569,18 @@ export class DungeonEngine {
       isNewRecord: this.isNewRecord,
       rank: currentRank,
       floor: this.floorNumber,
-      maxFloors: MAX_FLOORS,
+      maxFloors: this.gameMode === 'endless' ? 999 : MAX_FLOORS,
       floorThemeFa: this.floor.themeNameFa,
       enemiesRemaining: alive,
       doorOpen: this.doorOpen,
       weaponId: this.pWeapon,
       weaponNameFa: WEAPONS[this.pWeapon].nameFa,
       dashReadyRatio: dashRatio,
+      skillNameFa: heroDef.skillNameFa,
+      skillReadyRatio: skillRatio,
+      relics: [...this.pRelics],
+      merchantOpen: this.merchantOpen,
+      merchantOffers: this.merchantOffers.map((o) => ({ ...o })),
       muted: this.sound.isMuted(),
       bossNameFa: boss
         ? this.floorNumber >= 30
@@ -2250,6 +2646,7 @@ export class DungeonEngine {
     ctx.translate(-snapCamX, -snapCamY);
 
     this.drawFloorTiles(ctx);
+    this.drawTraps(ctx);
     this.drawTelegraphs(ctx);
     this.drawShadows(ctx);
     this.drawDepthSortedWorld(ctx);
@@ -2425,6 +2822,46 @@ export class DungeonEngine {
     }
   }
 
+  private drawTraps(ctx: CanvasRenderingContext2D): void {
+    for (const trap of this.floor.traps) {
+      const x = trap.tx * WORLD_TILE;
+      const y = trap.ty * WORLD_TILE;
+      // Stone trap plate base
+      ctx.fillStyle = '#2d2638';
+      ctx.fillRect(x + 1, y + 1, WORLD_TILE - 2, WORLD_TILE - 2);
+      ctx.strokeStyle = trap.state === 'warn' ? '#feae34' : trap.state === 'active' ? '#e84537' : '#52607c';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(x + 1.5, y + 1.5, WORLD_TILE - 3, WORLD_TILE - 3);
+
+      const holes: [number, number][] = [
+        [x + 4, y + 4],
+        [x + 12, y + 4],
+        [x + 4, y + 12],
+        [x + 12, y + 12],
+      ];
+      for (const [hx, hy] of holes) {
+        if (trap.state === 'active') {
+          // Sharp extended steel spikes
+          ctx.fillStyle = '#c0cbdc';
+          ctx.beginPath();
+          ctx.moveTo(hx - 2.2, hy + 2.5);
+          ctx.lineTo(hx, hy - 4.2);
+          ctx.lineTo(hx + 2.2, hy + 2.5);
+          ctx.closePath();
+          ctx.fill();
+          ctx.fillStyle = '#ff706d';
+          ctx.fillRect(hx - 0.6, hy - 3.5, 1.2, 2);
+        } else if (trap.state === 'warn') {
+          ctx.fillStyle = '#feae34';
+          ctx.fillRect(hx - 1.5, hy - 1.5, 3, 3);
+        } else {
+          ctx.fillStyle = '#181421';
+          ctx.fillRect(hx - 1.4, hy - 1.4, 2.8, 2.8);
+        }
+      }
+    }
+  }
+
   private drawShadows(ctx: CanvasRenderingContext2D): void {
     ctx.fillStyle = 'rgba(38, 25, 36, 0.34)';
 
@@ -2472,6 +2909,13 @@ export class DungeonEngine {
         y: prop.y,
         draw: () => {
           const sx = prop.hitFlash > 0 ? Math.sin(this.worldTime * 90) * 1.2 : 0;
+          if (prop.kind === 'explosive_barrel') {
+            // Subtle crimson hazard glow under explosive barrels
+            ctx.fillStyle = `rgba(232, 69, 55, ${0.28 + Math.sin(this.worldTime * 6 + prop.id) * 0.1})`;
+            ctx.beginPath();
+            ctx.arc(prop.x, prop.y + 1, 7.2, 0, Math.PI * 2);
+            ctx.fill();
+          }
           drawTileSprite(
             ctx,
             this.sheet,
@@ -2482,6 +2926,12 @@ export class DungeonEngine {
             16,
             prop.hitFlash > 0
           );
+          if (prop.kind === 'explosive_barrel') {
+            ctx.fillStyle = '#e84537';
+            ctx.fillRect(prop.x - 4 + sx, prop.y - 2, 8, 3);
+            ctx.fillStyle = '#fee761';
+            ctx.fillRect(prop.x - 1 + sx, prop.y - 2, 2, 2);
+          }
           if (prop.hitFlash > 0) prop.hitFlash = Math.max(0, prop.hitFlash - 0.016);
         },
       });
@@ -2539,6 +2989,13 @@ export class DungeonEngine {
             ctx.arc(pk.x, py, 7 + Math.sin(this.worldTime * 7) * 1.2, 0, Math.PI * 2);
             ctx.fill();
             drawTileSprite(ctx, this.sheet, WEAPONS[pk.weaponId].sprite, pk.x - 7, py - 7, 14, 14);
+          } else if (pk.kind === 'relic' && pk.relicId) {
+            const def = RELICS[pk.relicId];
+            ctx.fillStyle = `${def.color}55`;
+            ctx.beginPath();
+            ctx.arc(pk.x, py, 7.5 + Math.sin(this.worldTime * 8) * 1.4, 0, Math.PI * 2);
+            ctx.fill();
+            drawTileSprite(ctx, this.sheet, def.sprite, pk.x - 6, py - 6, 12, 12);
           }
         },
       });

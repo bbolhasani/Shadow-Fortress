@@ -1,0 +1,165 @@
+{
+  "entities": {
+    "UserProfileDoc": {
+      "title": "UserProfileDoc",
+      "description": "Private player save document containing game progression, coins, heroes, upgrades, daily wheel/quests state, and top scores. Strictly no PII (no email/phone/address).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document ID.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Player chosen in-game display name.",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "walletCoins": {
+          "type": "integer",
+          "description": "Current wallet coin balance."
+        },
+        "unlockedHeroes": {
+          "type": "array",
+          "description": "Bounded list of unlocked hero IDs (max 8)."
+        },
+        "selectedHero": {
+          "type": "string",
+          "enum": ["knight", "scout", "viking", "wizard", "archer", "barbarian", "sorceress", "paladin"],
+          "description": "Currently selected hero ID."
+        },
+        "inventory": {
+          "type": "object",
+          "description": "Owned consumable potion counts."
+        },
+        "upgrades": {
+          "type": "object",
+          "description": "Permanent upgrade levels including magic_power."
+        },
+        "bestScore": {
+          "type": "integer",
+          "description": "Player highest run score."
+        },
+        "totalRuns": {
+          "type": "integer",
+          "description": "Total completed runs."
+        },
+        "totalKills": {
+          "type": "integer",
+          "description": "Total lifetime enemy defeats."
+        },
+        "lastWheelDate": {
+          "type": "string",
+          "maxLength": 16,
+          "description": "YYYY-MM-DD key of last daily lucky wheel spin."
+        },
+        "questsDate": {
+          "type": "string",
+          "maxLength": 16,
+          "description": "YYYY-MM-DD key of active daily quests."
+        },
+        "questProgress": {
+          "type": "object",
+          "description": "Daily quest numeric counters."
+        },
+        "claimedQuests": {
+          "type": "array",
+          "description": "Bounded list of claimed daily quest IDs (max 10)."
+        },
+        "claimedAchievements": {
+          "type": "array",
+          "description": "Bounded list of claimed achievement IDs (max 20)."
+        },
+        "stats": {
+          "type": "object",
+          "description": "Lifetime milestone counters."
+        },
+        "topScores": {
+          "type": "array",
+          "description": "Top 5 personal run summaries."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-update timestamp."
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "walletCoins",
+        "unlockedHeroes",
+        "selectedHero",
+        "inventory",
+        "upgrades",
+        "bestScore",
+        "totalRuns",
+        "totalKills",
+        "lastWheelDate",
+        "questsDate",
+        "questProgress",
+        "claimedQuests",
+        "claimedAchievements",
+        "stats",
+        "topScores",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LeaderboardDoc": {
+      "title": "LeaderboardDoc",
+      "description": "Public non-PII leaderboard row keyed by player UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document ID.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Public player display name.",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "bestScore": {
+          "type": "integer",
+          "description": "Highest verified run score."
+        },
+        "heroId": {
+          "type": "string",
+          "enum": ["knight", "scout", "viking", "wizard", "archer", "barbarian", "sorceress", "paladin"],
+          "description": "Hero used for best run."
+        },
+        "totalKills": {
+          "type": "integer",
+          "description": "Total lifetime enemy defeats."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-update timestamp."
+        }
+      },
+      "required": ["uid", "displayName", "bestScore", "heroId", "totalKills", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfileDoc" },
+      "description": "Private save file for each authenticated player. Strictly owner-only read/write; no PII stored."
+    },
+    "/leaderboard/{userId}": {
+      "schema": { "$ref": "#/entities/LeaderboardDoc" },
+      "description": "Public global high-score leaderboard (non-PII). Owner can create/update their own entry with bounded fields."
+    }
+  }
+}

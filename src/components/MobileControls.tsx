@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { Swords, Wind } from 'lucide-react';
+import { Swords, Wind, Zap } from 'lucide-react';
 import { mapJoystickDelta } from '../game/mobile';
 import { ITEM_SPRITES } from '../game/tilemap';
 import { SpriteIcon } from './SpriteIcon';
@@ -7,6 +7,7 @@ import { SpriteIcon } from './SpriteIcon';
 interface MobileControlsProps {
   rotated: boolean;
   dashReadyRatio: number;
+  skillReadyRatio: number;
   potions: number;
   hp: number;
   maxHp: number;
@@ -14,6 +15,7 @@ interface MobileControlsProps {
   onAttackStart: () => void;
   onAttackEnd: () => void;
   onDash: () => void;
+  onUseSkill: () => void;
   onUsePotion: () => void;
 }
 
@@ -22,6 +24,7 @@ const JOY_RADIUS = 44;
 export function MobileControls({
   rotated,
   dashReadyRatio,
+  skillReadyRatio,
   potions,
   hp,
   maxHp,
@@ -29,6 +32,7 @@ export function MobileControls({
   onAttackStart,
   onAttackEnd,
   onDash,
+  onUseSkill,
   onUsePotion,
 }: MobileControlsProps) {
   const baseRef = useRef<HTMLDivElement>(null);
@@ -41,6 +45,7 @@ export function MobileControls({
   const [attackActive, setAttackActive] = useState(false);
 
   const dashReady = dashReadyRatio >= 0.99;
+  const skillReady = skillReadyRatio >= 0.99;
   const canHeal = potions > 0 && hp < maxHp;
 
   const updateJoystick = (clientX: number, clientY: number) => {
@@ -137,9 +142,9 @@ export function MobileControls({
         </div>
       </div>
 
-      {/* Right Thumb: Arc-shaped Action Cluster (Potion stacked cleanly above Dash next to Attack) */}
-      <div className="pointer-events-auto relative flex items-end gap-3">
-        <div className="flex flex-col items-center gap-2.5 pb-0.5">
+      {/* Right Thumb: Arc-shaped Action Cluster (Potion & Skill stacked cleanly next to Dash & Attack) */}
+      <div className="pointer-events-auto relative flex items-end gap-2.5">
+        <div className="flex flex-col items-center gap-2 pb-0.5">
           {/* Potion Quick-Use Button */}
           <button
             type="button"
@@ -150,7 +155,7 @@ export function MobileControls({
               e.stopPropagation();
               onUsePotion();
             }}
-            className={`dungeon-hud-plate relative flex h-12 w-12 touch-none items-center justify-center rounded-full active:scale-95 ${
+            className={`dungeon-hud-plate relative flex h-11 w-11 touch-none items-center justify-center rounded-full active:scale-95 ${
               canHeal
                 ? 'border-[#ff706d] opacity-100'
                 : potions > 0
@@ -158,39 +163,66 @@ export function MobileControls({
                 : 'opacity-45'
             }`}
           >
-            <SpriteIcon coord={ITEM_SPRITES.potionRed} size={22} />
+            <SpriteIcon coord={ITEM_SPRITES.potionRed} size={20} />
             <span className="absolute -top-1 -right-1 flex h-5 min-w-5 items-center justify-center rounded-full border-2 border-[#3f2631] bg-[#262b44] px-1 text-[10px] font-bold tabular-nums text-[#fee761]">
               {potions.toLocaleString('fa-IR')}
             </span>
           </button>
 
-          {/* Dash Button with visual readiness bar */}
+          {/* Special Skill Button */}
           <button
             type="button"
             tabIndex={-1}
-            aria-label="جاخالی"
+            aria-label="مهارت ویژه"
             onPointerDown={(e) => {
               e.preventDefault();
               e.stopPropagation();
-              onDash();
+              onUseSkill();
             }}
-            className={`dungeon-btn-secondary relative flex h-14 w-14 touch-none flex-col items-center justify-center overflow-hidden rounded-full active:scale-95 ${
-              dashReady ? 'border-[#6ab0ff] opacity-95' : 'opacity-68'
+            className={`dungeon-btn-secondary relative flex h-12 w-12 touch-none flex-col items-center justify-center overflow-hidden rounded-full active:scale-95 ${
+              skillReady ? 'border-[#b97aff] opacity-98' : 'opacity-65'
             }`}
           >
-            {!dashReady && (
+            {!skillReady && (
               <span
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-x-0 bottom-0 bg-[#6ab0ff]/35"
-                style={{ height: `${Math.round(dashReadyRatio * 100)}%` }}
+                className="pointer-events-none absolute inset-x-0 bottom-0 bg-[#b97aff]/40"
+                style={{ height: `${Math.round(skillReadyRatio * 100)}%` }}
               />
             )}
-            <Wind className="relative h-5 w-5 text-[#d5e9ff]" />
-            <span className="relative text-[10px] font-extrabold leading-tight text-[#f8f3e9]">
-              جاخالی
+            <Zap className={`relative h-4 w-4 ${skillReady ? 'text-[#fee761]' : 'text-[#b97aff]'}`} />
+            <span className="relative text-[9px] font-extrabold leading-tight text-[#f8f3e9]">
+              مهارت
             </span>
           </button>
         </div>
+
+        {/* Dash Button with visual readiness bar */}
+        <button
+          type="button"
+          tabIndex={-1}
+          aria-label="جاخالی"
+          onPointerDown={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            onDash();
+          }}
+          className={`dungeon-btn-secondary relative mb-0.5 flex h-14 w-14 touch-none flex-col items-center justify-center overflow-hidden rounded-full active:scale-95 ${
+            dashReady ? 'border-[#6ab0ff] opacity-95' : 'opacity-68'
+          }`}
+        >
+          {!dashReady && (
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 bottom-0 bg-[#6ab0ff]/35"
+              style={{ height: `${Math.round(dashReadyRatio * 100)}%` }}
+            />
+          )}
+          <Wind className="relative h-5 w-5 text-[#d5e9ff]" />
+          <span className="relative text-[10px] font-extrabold leading-tight text-[#f8f3e9]">
+            جاخالی
+          </span>
+        </button>
 
         {/* Primary Attack Button (supports press-and-hold auto-attack!) */}
         <button

@@ -1,4 +1,5 @@
 import {
+  RELIC_ORDER,
   WORLD_TILE,
   type ChestEntity,
   type EnemyKind,
@@ -6,6 +7,7 @@ import {
   type FloorStyle,
   type PropEntity,
   type PropKind,
+  type SpikeTrapEntity,
   type TileKind,
 } from './types';
 
@@ -167,10 +169,22 @@ interface Rect {
   h: number;
 }
 
-export function generateFloor(floorNumber: number, seed = 1007 + floorNumber * 7919): FloorData {
+export interface FloorGenOptions {
+  extraTraps?: boolean;
+  goldenRun?: boolean;
+}
+
+export function generateFloor(
+  floorNumber: number,
+  seed = 1007 + floorNumber * 7919,
+  options: FloorGenOptions = {}
+): FloorData {
   const rng = createRng(seed);
-  const { isBossFloor, layout } = getLayoutForFloor(floorNumber);
-  const floorStyle = getFloorStyle(floorNumber, layout);
+  const layoutFloor = floorNumber > 30 ? ((floorNumber - 1) % 30) + 1 : floorNumber;
+  const { isBossFloor, layout } = getLayoutForFloor(
+    floorNumber % 5 === 0 ? floorNumber : layoutFloor
+  );
+  const floorStyle = getFloorStyle(layoutFloor, layout);
 
   const width =
     layout === 'boss_sanctum'
@@ -228,10 +242,12 @@ export function generateFloor(floorNumber: number, seed = 1007 + floorNumber * 7
   };
 
   const props: PropEntity[] = [];
+  const traps: SpikeTrapEntity[] = [];
   const chests: ChestEntity[] = [];
   const enemySpawns: { kind: EnemyKind; x: number; y: number }[] = [];
   const torchPositions: { x: number; y: number; color: string }[] = [];
   let nextPropId = 1;
+  let nextTrapId = 1;
   let nextChestId = 1;
 
   const occupiedCells = new Set<string>();
@@ -646,18 +662,66 @@ export function generateFloor(floorNumber: number, seed = 1007 + floorNumber * 7
       [edgeCandidates[i], edgeCandidates[j]] = [edgeCandidates[j], edgeCandidates[i]];
     }
 
-    const barrelCount = 7 + Math.min(floorNumber, 6);
+    const barrelCount = 7 + Math.min(floorNumber, 6) + (options.extraTraps ? 3 : 0);
     for (let i = 0; i < Math.min(barrelCount, edgeCandidates.length); i++) {
       const cell = edgeCandidates[i];
       if (Math.abs(cell.x - exitDoorTile.tx) <= 1) continue;
-      placeProp(cell.x, cell.y, rng() < 0.58 ? 'barrel' : 'crate', true, 16);
+      const roll = rng();
+      const explosiveChance = options.extraTraps ? 0.36 : floorNumber >= 2 ? 0.24 : 0.16;
+      const kind: PropKind =
+        roll < explosiveChance ? 'explosive_barrel' : roll < 0.68 ? 'barrel' : 'crate';
+      placeProp(cell.x, cell.y, kind, true, kind === 'explosive_barrel' ? 12 : 16);
     }
 
-    // Populate chests
+    // Place animated floor spike traps in wide open lanes (floor 2+, or always in extraTraps daily mode)
+    if (floorNumber >= 2 || options.extraTraps) {
+      const trapCandidates: { x: number; y: number }[] = [];
+      for (let y = 4; y < height - 3; y++) {
+        for (let x = 3; x < width - 3; x++) {
+          const t = getTile(x, y);
+          if (t !== 'floor' && t !== 'floor_pebble') continue;
+          if (isOccupied(x, y)) continue;
+          if (Math.hypot(x - playerSpawnTile.x, y - playerSpawnTile.y) < 4.2) continue;
+          if (Math.hypot(x - (exitDoorTile.tx + 0.5), y - (exitDoorTile.ty + 1.5)) < 3.2) continue;
+          // Ensure surrounding 4 tiles are walkable so traps never block a 1-tile bottleneck
+          const openNeighbors =
+            (!isSolidTile(getTile(x - 1, y)) ? 1 : 0) +
+            (!isSolidTile(getTile(x + 1, y)) ? 1 : 0) +
+            (!isSolidTile(getTile(x, y - 1)) ? 1 : 0) +
+            (!isSolidTile(getTile(x, y + 1)) ? 1 : 0);
+          if (openNeighbors >= 3) {
+            trapCandidates.push({ x, y });
+          }
+        }
+      }
+      for (let i = trapCandidates.length - 1; i > 0; i--) {
+        const j = Math.floor(rng() * (i + 1));
+        [trapCandidates[i], trapCandidates[j]] = [trapCandidates[j], trapCandidates[i]];
+      }
+      const trapCount = Math.min(
+        options.extraTraps ? 8 : 5,
+        (floorNumber >= 2 ? 2 + Math.floor(floorNumber / 5) : 3) + (options.extraTraps ? 3 : 0)
+      );
+      for (let i = 0; i < Math.min(trapCount, trapCandidates.length); i++) {
+        const c = trapCandidates[i];
+        traps.push({
+          id: nextTrapId++,
+          tx: c.x,
+          ty: c.y,
+          x: (c.x + 0.5) * WORLD_TILE,
+          y: (c.y + 0.5) * WORLD_TILE,
+          period: 3.4,
+          phaseOffset: (i * 0.75 + rng() * 1.2) % 3.4,
+          state: 'idle',
+        });
+      }
+    }
+
+    // Populate chests (including Relic talismans!)
     chestSpots.forEach(([cx, cy], idx) => {
       const t = getTile(cx, cy);
       if (t !== 'floor' && t !== 'floor_pebble') return;
-      const isMimic = floorNumber >= 2 && idx === 1 && rng() < (floorNumber >= 10 ? 0.65 : 0.48);
+      const isMimic = floorNumber >= 2 && idx === 1 && rng() < (floorNumber >= 10 ? 0.58 : 0.42);
       const isUpgradeFloor =
         floorNumber === 1 ||
         floorNumber === 3 ||
@@ -665,17 +729,23 @@ export function generateFloor(floorNumber: number, seed = 1007 + floorNumber * 7
         floorNumber === 11 ||
         floorNumber === 16 ||
         floorNumber === 21 ||
-        floorNumber === 26;
-      const reward =
+        floorNumber === 26 ||
+        floorNumber % 10 === 1;
+      const isRelicChance =
+        idx === 0 && !isUpgradeFloor && (floorNumber % 2 === 0 || rng() < 0.45);
+      const relicId = RELIC_ORDER[Math.floor(rng() * RELIC_ORDER.length)];
+      const reward: ChestEntity['reward'] =
         idx === 0
           ? isUpgradeFloor
             ? 'weapon_upgrade'
+            : isRelicChance
+            ? 'relic'
             : 'potion_red'
           : idx === 2
-          ? 'potion_red'
-          : rng() < 0.5
-          ? 'potion_blue'
-          : 'coin_bundle';
+          ? 'relic'
+          : options.goldenRun || rng() >= 0.45
+          ? 'coin_bundle'
+          : 'potion_blue';
 
       chests.push({
         id: nextChestId++,
@@ -685,6 +755,7 @@ export function generateFloor(floorNumber: number, seed = 1007 + floorNumber * 7
         isMimic,
         shiverPhase: rng() * Math.PI * 2,
         reward,
+        relicId: reward === 'relic' ? relicId : undefined,
       });
       markOccupied(cx, cy);
     });
@@ -826,6 +897,7 @@ export function generateFloor(floorNumber: number, seed = 1007 + floorNumber * 7
     height,
     tiles,
     props,
+    traps,
     chests,
     enemySpawns,
     playerSpawn: {
@@ -839,7 +911,10 @@ export function generateFloor(floorNumber: number, seed = 1007 + floorNumber * 7
     },
     torchPositions,
     isBossFloor,
-    themeNameFa: FLOOR_THEMES_FA[floorNumber] ?? 'سیاه‌چال عمیق',
+    themeNameFa:
+      floorNumber > 30
+        ? `برج بی‌پایان · طبقه ${floorNumber.toLocaleString('fa-IR')}`
+        : FLOOR_THEMES_FA[floorNumber] ?? 'سیاه‌چال عمیق',
     floorStyle,
     layoutNameFa: LAYOUT_NAMES_FA[layout],
   };

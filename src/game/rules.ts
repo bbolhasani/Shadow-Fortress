@@ -287,10 +287,14 @@ export function getInitialHeroStats(heroId: HeroId): {
   };
 }
 
-export function computeRunLoadout(heroId: HeroId, profile?: UserProfile | null): RunLoadout {
+export function computeRunLoadout(
+  heroId: HeroId,
+  profile?: UserProfile | null,
+  gameMode: 'campaign' | 'endless' | 'daily' = 'campaign'
+): RunLoadout {
   const def = HEROES[heroId] ?? HEROES.knight;
   const consumedItems: ConsumableId[] = [];
-  const upg = profile?.upgrades ?? { max_hp: 0, damage: 0, greed: 0, armor: 0 };
+  const upg = profile?.upgrades ?? { max_hp: 0, damage: 0, greed: 0, armor: 0, magic_power: 0 };
   const inv = profile?.inventory ?? {
     potion_red: 0,
     potion_blue: 0,
@@ -302,7 +306,11 @@ export function computeRunLoadout(heroId: HeroId, profile?: UserProfile | null):
   let potions = 1 + (def.bonusPotions ?? 0);
   let damageMult = 1 + (upg.damage ?? 0) * 0.15;
   let speedMult = 1;
-  const coinMult = (def.coinMultiplier ?? 1) * (1 + (upg.greed ?? 0) * 0.25);
+  const magicLv = upg.magic_power ?? 0;
+  const magicDamageMult = 1 + magicLv * 0.22;
+  const magicCooldownMult = Math.max(0.58, 1 - magicLv * 0.09);
+  const modeCoinMult = gameMode === 'daily' ? 2 : 1;
+  const coinMult = (def.coinMultiplier ?? 1) * (1 + (upg.greed ?? 0) * 0.25) * modeCoinMult;
 
   if (inv.potion_red > 0) {
     const useRed = Math.min(inv.potion_red, 2);
@@ -324,11 +332,14 @@ export function computeRunLoadout(heroId: HeroId, profile?: UserProfile | null):
 
   return {
     heroId: def.id,
+    gameMode,
     maxHp: def.maxHp + (upg.max_hp ?? 0),
     shield,
     potions: Math.min(5, potions),
     speedMult,
     damageMult,
+    magicDamageMult,
+    magicCooldownMult,
     coinMult,
     weapon: def.baseWeapon,
     consumedItems,
