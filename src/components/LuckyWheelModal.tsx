@@ -3,7 +3,6 @@ import { Gift, Sparkles, X } from 'lucide-react';
 import {
   WHEEL_PRIZES,
   canSpinWheelToday,
-  pickWheelPrizeIndex,
   type WheelPrize,
 } from '../game/meta';
 import type { UserProfile } from '../game/types';
@@ -12,7 +11,7 @@ interface LuckyWheelModalProps {
   profile: UserProfile;
   forcedLandscape?: boolean;
   onClose: () => void;
-  onWinPrize: (prize: WheelPrize) => void;
+  onSpinWheel: () => Promise<{ prize: WheelPrize; prizeIndex: number }>;
 }
 
 const SEG_COUNT = WHEEL_PRIZES.length;
@@ -37,11 +36,13 @@ export function LuckyWheelModal({
   profile,
   forcedLandscape = false,
   onClose,
-  onWinPrize,
+  onSpinWheel,
 }: LuckyWheelModalProps) {
   const [rotation, setRotation] = useState(0);
+  const [requesting, setRequesting] = useState(false);
   const [spinning, setSpinning] = useState(false);
   const [wonPrize, setWonPrize] = useState<WheelPrize | null>(null);
+  const [spinError, setSpinError] = useState<string | null>(null);
   const [isShortViewport, setIsShortViewport] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerHeight <= 520 : false
   );
@@ -63,7 +64,7 @@ export function LuckyWheelModal({
     };
   }, []);
 
-  const canSpin = canSpinWheelToday(profile) && !spinning && wonPrize === null;
+  const canSpin = canSpinWheelToday(profile) && !requesting && !spinning && wonPrize === null;
   const isCompact = forcedLandscape || isShortViewport;
 
   const playTick = () => {
@@ -88,10 +89,22 @@ export function LuckyWheelModal({
     }
   };
 
-  const handleSpin = () => {
+  const handleSpin = async () => {
     if (!canSpin) return;
-    const prizeIdx = pickWheelPrizeIndex(Math.random());
-    const prize = WHEEL_PRIZES[prizeIdx];
+    setSpinError(null);
+    setRequesting(true);
+    let prize: WheelPrize;
+    let prizeIdx: number;
+    try {
+      const result = await onSpinWheel();
+      prize = result.prize;
+      prizeIdx = result.prizeIndex;
+    } catch (err) {
+      setRequesting(false);
+      setSpinError(err instanceof Error ? err.message : 'خطا در چرخاندن گردونه.');
+      return;
+    }
+    setRequesting(false);
 
     // Segment center measured clockwise from top (0 deg)
     const segCenter = prizeIdx * SEG_ANGLE + SEG_ANGLE * 0.5;
@@ -118,7 +131,6 @@ export function LuckyWheelModal({
       }
       setSpinning(false);
       setWonPrize(prize);
-      onWinPrize(prize);
     }, 3650);
   };
 
@@ -233,7 +245,11 @@ export function LuckyWheelModal({
         </div>
 
         {/* Result or Status */}
-        {wonPrize ? (
+        {spinError ? (
+          <p className="w-full rounded border border-[#e84537] bg-[#e84537]/16 px-3 py-2 text-center text-xs font-bold text-[#ffb1ac]">
+            {spinError}
+          </p>
+        ) : wonPrize ? (
           <div className="flex w-full items-center justify-center gap-2 rounded border-2 border-[#52e3a4] bg-[#52e3a4]/16 px-3 py-2 text-center">
             <Sparkles className="h-5 w-5 shrink-0 text-[#fee761]" />
             <span className="text-sm font-extrabold text-[#f8f3e9]">
@@ -241,6 +257,10 @@ export function LuckyWheelModal({
               <span className="text-[#fee761]">{wonPrize.labelFa}</span>
             </span>
           </div>
+        ) : spinning ? (
+          <p className="text-center text-xs font-bold text-[#fee761]">
+            گردونه در حال چرخش است...
+          </p>
         ) : !canSpinWheelToday(profile) ? (
           <p className="w-full rounded border border-[#52607c] bg-[#202438]/75 px-3 py-2 text-center text-xs font-bold text-[#c0cbdc]">
             امروز گردونه را چرخانده‌اید. فردا دوباره سر بزنید!
@@ -257,12 +277,12 @@ export function LuckyWheelModal({
             <button
               type="button"
               data-testid="spin-wheel-btn"
-              onClick={handleSpin}
+              onClick={() => void handleSpin()}
               className="dungeon-btn-primary font-display flex-1 cursor-pointer rounded py-2.5 text-xl tracking-wide"
             >
               بچرخان!
             </button>
-          ) : spinning ? (
+          ) : requesting || spinning ? (
             <button
               type="button"
               disabled

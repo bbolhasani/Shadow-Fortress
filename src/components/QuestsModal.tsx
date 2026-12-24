@@ -7,8 +7,8 @@ interface QuestsModalProps {
   profile: UserProfile;
   forcedLandscape?: boolean;
   onClose: () => void;
-  onClaimQuest: (questId: string) => void;
-  onClaimAchievement: (achId: string) => void;
+  onClaimQuest: (questId: string) => Promise<void>;
+  onClaimAchievement: (achId: string) => Promise<void>;
 }
 
 function CoinPill({ amount }: { amount: number }) {
@@ -31,9 +31,23 @@ export function QuestsModal({
   onClaimAchievement,
 }: QuestsModalProps) {
   const [tab, setTab] = useState<'quests' | 'achievements'>('quests');
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isShortViewport, setIsShortViewport] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerHeight <= 520 : false
   );
+
+  const handleClaim = async (id: string, fn: () => Promise<void>) => {
+    setBusyId(id);
+    setErrorMsg(null);
+    try {
+      await fn();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'دریافت جایزه انجام نشد.');
+    } finally {
+      setBusyId(null);
+    }
+  };
 
   useEffect(() => {
     const onResize = () => setIsShortViewport(window.innerHeight <= 520);
@@ -126,6 +140,13 @@ export function QuestsModal({
           </button>
         </div>
 
+        {/* Error Feedback */}
+        {errorMsg && (
+          <p className="shrink-0 rounded border border-[#e84537] bg-[#e84537]/16 px-3 py-1.5 text-center text-xs font-bold text-[#ffb1ac]">
+            {errorMsg}
+          </p>
+        )}
+
         {/* Scrollable List */}
         <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto pl-0.5 touch-pan-y">
           {tab === 'quests' &&
@@ -165,8 +186,8 @@ export function QuestsModal({
                   ) : (
                     <button
                       type="button"
-                      disabled={!ready}
-                      onClick={() => onClaimQuest(q.id)}
+                      disabled={!ready || busyId !== null}
+                      onClick={() => void handleClaim(q.id, () => onClaimQuest(q.id))}
                       className="dungeon-btn-primary shrink-0 cursor-pointer rounded px-3 py-1.5 text-xs font-extrabold disabled:cursor-not-allowed disabled:opacity-45"
                     >
                       <CoinPill amount={q.rewardCoins} />
@@ -214,9 +235,9 @@ export function QuestsModal({
                   ) : (
                     <button
                       type="button"
-                      disabled={!ready}
+                      disabled={!ready || busyId !== null}
                       data-testid={`claim-ach-${a.id}`}
-                      onClick={() => onClaimAchievement(a.id)}
+                      onClick={() => void handleClaim(a.id, () => onClaimAchievement(a.id))}
                       className="dungeon-btn-primary shrink-0 cursor-pointer rounded px-3 py-1.5 text-xs font-extrabold disabled:cursor-not-allowed disabled:opacity-45"
                     >
                       <CoinPill amount={a.rewardCoins} />

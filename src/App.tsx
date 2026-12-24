@@ -13,12 +13,17 @@ import {
   buyHeroOnAccount,
   buyItemOnAccount,
   buyUpgradeOnAccount,
+  claimAchievementOnAccount,
+  claimQuestOnAccount,
   logoutAccount,
+  refreshProfileOnAccount,
   selectHeroOnAccount,
+  spinWheelOnAccount,
   syncRunOnAccount,
 } from './game/accountService';
 import { DungeonEngine } from './game/engine';
 import {
+  WHEEL_PRIZES,
   applyRunProgressToProfile,
   applyWheelPrize,
   canSpinWheelToday,
@@ -26,6 +31,7 @@ import {
   claimDailyQuest,
   getClaimableRewardsCount,
   getDailyChallengeInfo,
+  pickWheelPrizeIndex,
   type WheelPrize,
 } from './game/meta';
 import {
@@ -169,22 +175,6 @@ export default function App() {
     profileRef.current = profile;
     if (isGuestRef.current) {
       saveGuestProfile(profile);
-    } else if (profile.username) {
-      try {
-        window.localStorage.setItem(
-          `dezh_sayeha_meta_v1_${profile.username.toLowerCase()}`,
-          JSON.stringify({
-            lastWheelDate: profile.lastWheelDate ?? '',
-            questsDate: profile.questsDate ?? '',
-            questProgress: profile.questProgress ?? {},
-            claimedQuests: profile.claimedQuests ?? [],
-            claimedAchievements: profile.claimedAchievements ?? [],
-            stats: profile.stats ?? createDefaultStats(),
-          })
-        );
-      } catch {
-        // ignore quota errors
-      }
     }
   }, [profile]);
 
@@ -295,23 +285,9 @@ export default function App() {
         return;
       }
       void syncRunOnAccount(summary)
-        .then((updated) =>
-          setProfile((prev) =>
-            applyRunProgressToProfile(
-              {
-                ...prev,
-                ...updated,
-                lastWheelDate: prev.lastWheelDate,
-                questsDate: prev.questsDate,
-                questProgress: prev.questProgress,
-                claimedQuests: prev.claimedQuests,
-                claimedAchievements: prev.claimedAchievements,
-                stats: prev.stats,
-              },
-              progressDelta
-            )
-          )
-        )
+        .then((updated) => {
+          setProfile(updated);
+        })
         .catch(() => {
           // keep local optimistic wallet if transient issue
         });
@@ -374,32 +350,10 @@ export default function App() {
   }, []);
 
   const handleAuthenticated = useCallback((loadedProfile: UserProfile) => {
-    let merged = loadedProfile;
-    try {
-      const raw = window.localStorage.getItem(
-        `dezh_sayeha_meta_v1_${loadedProfile.username.toLowerCase()}`
-      );
-      if (raw) {
-        const meta = JSON.parse(raw) as Partial<UserProfile>;
-        merged = {
-          ...loadedProfile,
-          lastWheelDate: meta.lastWheelDate ?? loadedProfile.lastWheelDate ?? '',
-          questsDate: meta.questsDate ?? loadedProfile.questsDate ?? '',
-          questProgress: meta.questProgress ?? loadedProfile.questProgress ?? {},
-          claimedQuests: Array.isArray(meta.claimedQuests) ? meta.claimedQuests : [],
-          claimedAchievements: Array.isArray(meta.claimedAchievements)
-            ? meta.claimedAchievements
-            : [],
-          stats: { ...createDefaultStats(), ...(meta.stats ?? {}) },
-        };
-      }
-    } catch {
-      // ignore invalid stored meta
-    }
-    setProfile(merged);
+    setProfile(loadedProfile);
     setIsGuest(false);
     setShowAuth(false);
-    engineRef.current?.selectHero(merged.selectedHero);
+    engineRef.current?.selectHero(loadedProfile.selectedHero);
   }, []);
 
   const handleLogout = useCallback(async () => {
@@ -424,6 +378,13 @@ export default function App() {
     setProfile((prev) => ({ ...prev, ...updated }));
   }, []);
 
+  const syncAfterPurchaseError = useCallback(async () => {
+    const fresh = await refreshProfileOnAccount();
+    if (fresh) {
+      setProfile(fresh);
+    }
+  }, []);
+
   const handleBuyHero = useCallback(async (heroId: HeroId) => {
     if (isGuestRef.current) {
       const def = HEROES[heroId];
@@ -440,10 +401,15 @@ export default function App() {
       engineRef.current?.selectHero(heroId);
       return;
     }
-    const updated = await buyHeroOnAccount(heroId);
-    setProfile((prev) => ({ ...prev, ...updated }));
-    engineRef.current?.selectHero(updated.selectedHero);
-  }, []);
+    try {
+      const updated = await buyHeroOnAccount(heroId);
+      setProfile(updated);
+      engineRef.current?.selectHero(updated.selectedHero);
+    } catch (err) {
+      void syncAfterPurchaseError();
+      throw err;
+    }
+  }, [syncAfterPurchaseError]);
 
   const handleBuyItem = useCallback(async (itemId: ConsumableId) => {
     if (isGuestRef.current) {
@@ -458,9 +424,14 @@ export default function App() {
       }));
       return;
     }
-    const updated = await buyItemOnAccount(itemId);
-    setProfile((prev) => ({ ...prev, ...updated }));
-  }, []);
+    try {
+      const updated = await buyItemOnAccount(itemId);
+      setProfile(updated);
+    } catch (err) {
+      void syncAfterPurchaseError();
+      throw err;
+    }
+  }, [syncAfterPurchaseError]);
 
   const handleBuyUpgrade = useCallback(async (upgradeId: UpgradeId) => {
     if (isGuestRef.current) {
@@ -477,9 +448,14 @@ export default function App() {
       }));
       return;
     }
-    const updated = await buyUpgradeOnAccount(upgradeId);
-    setProfile((prev) => ({ ...prev, ...updated }));
-  }, []);
+    try {
+      const updated = await buyUpgradeOnAccount(upgradeId);
+      setProfile(updated);
+    } catch (err) {
+      void syncAfterPurchaseError();
+      throw err;
+    }
+  }, [syncAfterPurchaseError]);
 
   const handleStart = useCallback(async () => {
     if (isTouchDevice && isPortrait && !forcedLandscape) {
@@ -536,16 +512,37 @@ export default function App() {
     engineRef.current?.useSpecialSkill();
   }, []);
 
-  const handleWinWheelPrize = useCallback((prize: WheelPrize) => {
-    setProfile((prev) => applyWheelPrize(prev, prize));
+  const handleSpinWheel = useCallback(async (): Promise<{ prize: WheelPrize; prizeIndex: number }> => {
+    if (isGuestRef.current) {
+      if (!canSpinWheelToday(profileRef.current)) {
+        throw new Error('امروز گردونه را چرخانده‌اید. فردا دوباره سر بزنید!');
+      }
+      const prizeIndex = pickWheelPrizeIndex(Math.random());
+      const prize = WHEEL_PRIZES[prizeIndex];
+      setProfile((prev) => applyWheelPrize(prev, prize));
+      return { prize, prizeIndex };
+    }
+    const res = await spinWheelOnAccount();
+    setProfile(res.profile);
+    return { prize: res.prize, prizeIndex: res.prizeIndex };
   }, []);
 
-  const handleClaimQuest = useCallback((questId: string) => {
-    setProfile((prev) => claimDailyQuest(prev, questId));
+  const handleClaimQuest = useCallback(async (questId: string) => {
+    if (isGuestRef.current) {
+      setProfile((prev) => claimDailyQuest(prev, questId));
+      return;
+    }
+    const updated = await claimQuestOnAccount(questId);
+    setProfile(updated);
   }, []);
 
-  const handleClaimAchievement = useCallback((achId: string) => {
-    setProfile((prev) => claimAchievement(prev, achId));
+  const handleClaimAchievement = useCallback(async (achId: string) => {
+    if (isGuestRef.current) {
+      setProfile((prev) => claimAchievement(prev, achId));
+      return;
+    }
+    const updated = await claimAchievementOnAccount(achId);
+    setProfile(updated);
   }, []);
 
   const handleBuyMerchantOffer = useCallback((offerId: string) => {
@@ -670,7 +667,7 @@ export default function App() {
           profile={profile}
           forcedLandscape={forcedLandscape}
           onClose={() => setShowWheel(false)}
-          onWinPrize={handleWinWheelPrize}
+          onSpinWheel={handleSpinWheel}
         />
       )}
 

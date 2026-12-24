@@ -476,3 +476,100 @@ test('endless floor > 30 generates valid floor with safe traps and explosive bar
   assert.ok(barrels.length >= 0);
 });
 
+test('wheel, quest, achievement, and run rewards persist so shop purchases stay synced', async () => {
+  const {
+    buyHeroOnAccount,
+    claimAchievementOnAccount,
+    claimQuestOnAccount,
+    refreshProfileOnAccount,
+    registerAccount,
+    resetAccountServiceForTests,
+    spinWheelOnAccount,
+    syncRunOnAccount,
+  } = await import('./accountService');
+
+  const store = new Map<string, string>();
+  const origStorage = (globalThis as { localStorage?: unknown }).localStorage;
+  const origFetch = globalThis.fetch;
+
+  (globalThis as { localStorage: Storage }).localStorage = {
+    get length() {
+      return store.size;
+    },
+    clear() {
+      store.clear();
+    },
+    getItem(k: string) {
+      return store.get(k) ?? null;
+    },
+    key(i: number) {
+      return Array.from(store.keys())[i] ?? null;
+    },
+    removeItem(k: string) {
+      store.delete(k);
+    },
+    setItem(k: string, v: string) {
+      store.set(k, v);
+    },
+  };
+
+  // Force offline fallback storage
+  globalThis.fetch = (async () =>
+    new Response('not found', {
+      status: 404,
+      headers: { 'content-type': 'text/html' },
+    })) as typeof fetch;
+
+  try {
+    resetAccountServiceForTests();
+    const reg = await registerAccount('wizard_buyer', '1234');
+    assert.equal(reg.profile.walletCoins, 60);
+
+    // 1) Spin daily wheel -> persists immediately, blocks second spin today
+    const spin = await spinWheelOnAccount();
+    assert.ok(spin.prize);
+    await assert.rejects(() => spinWheelOnAccount(), /امروز گردونه/);
+
+    // 2) Claim wheel achievement -> persists reward coins
+    const afterAch = await claimAchievementOnAccount('ach_wheel');
+    assert.equal(afterAch.walletCoins, spin.profile.walletCoins + 100);
+    await assert.rejects(() => claimAchievementOnAccount('ach_wheel'), /قبلاً دریافت/);
+
+    // 3) Sync a rich run with quest progress -> persists coins and unlocks quest
+    const afterRun = await syncRunOnAccount({
+      coinsEarned: 2450,
+      score: 12000,
+      kills: 30,
+      floor: 34,
+      victory: false,
+      finishRun: true,
+      heroId: 'knight',
+      rank: 'A',
+      floorsCleared: 4,
+      chestsOpened: 5,
+    });
+    assert.ok(afterRun.walletCoins >= 2610);
+
+    const afterQuest = await claimQuestOnAccount('q_kills_25');
+    assert.equal(afterQuest.walletCoins, afterRun.walletCoins + 90);
+    await assert.rejects(() => claimQuestOnAccount('q_kills_25'), /قبلاً دریافت/);
+
+    // 4) Buying wizard (2600) MUST succeed because all rewards persisted in account storage
+    const fresh = await refreshProfileOnAccount();
+    assert.equal(fresh?.walletCoins, afterQuest.walletCoins);
+    const bought = await buyHeroOnAccount('wizard');
+    assert.ok(bought.unlockedHeroes.includes('wizard'));
+    assert.equal(bought.selectedHero, 'wizard');
+    assert.equal(bought.walletCoins, afterQuest.walletCoins - 2600);
+  } finally {
+    resetAccountServiceForTests();
+    globalThis.fetch = origFetch;
+    if (origStorage === undefined) {
+      delete (globalThis as { localStorage?: unknown }).localStorage;
+    } else {
+      (globalThis as { localStorage: unknown }).localStorage = origStorage;
+    }
+  }
+});
+
+

@@ -1,4 +1,17 @@
 import {
+  ACHIEVEMENTS,
+  DAILY_QUESTS,
+  WHEEL_PRIZES,
+  applyRunProgressToProfile,
+  applyWheelPrize,
+  canSpinWheelToday,
+  claimAchievement,
+  claimDailyQuest,
+  normalizeDailyQuests,
+  pickWheelPrizeIndex,
+  type WheelPrize,
+} from './meta';
+import {
   HEROES,
   SHOP_CONSUMABLES,
   SHOP_UPGRADES,
@@ -163,6 +176,60 @@ function buyUpgradeOffline(upgradeId: UpgradeId): UserProfile {
   return { ...user.profile };
 }
 
+function spinWheelOffline(): { prize: WheelPrize; prizeIndex: number; profile: UserProfile } {
+  const key = sessionToken?.replace('offline:', '') ?? '';
+  const users = loadOfflineUsers();
+  const user = users[key];
+  if (!user) throw new Error('ابتدا وارد حساب شوید.');
+  const norm = normalizeDailyQuests(user.profile);
+  if (!canSpinWheelToday(norm)) {
+    throw new Error('امروز گردونه را چرخانده‌اید. فردا دوباره سر بزنید!');
+  }
+  const prizeIndex = pickWheelPrizeIndex(Math.random());
+  const prize = WHEEL_PRIZES[prizeIndex];
+  const updated = applyWheelPrize(norm, prize);
+  user.profile = updated;
+  saveOfflineUsers(users);
+  return { prize, prizeIndex, profile: { ...updated } };
+}
+
+function claimQuestOffline(questId: string): UserProfile {
+  const key = sessionToken?.replace('offline:', '') ?? '';
+  const users = loadOfflineUsers();
+  const user = users[key];
+  if (!user) throw new Error('ابتدا وارد حساب شوید.');
+  const norm = normalizeDailyQuests(user.profile);
+  const questDef = DAILY_QUESTS.find((q) => q.id === questId);
+  if (!questDef) throw new Error('مأموریت نامعتبر است.');
+  if (norm.claimedQuests?.includes(questId)) throw new Error('جایزه این مأموریت قبلاً دریافت شده است.');
+  if ((norm.questProgress?.[questId] ?? 0) < questDef.goal) {
+    throw new Error('این مأموریت هنوز تکمیل نشده است.');
+  }
+  const updated = claimDailyQuest(norm, questId);
+  user.profile = updated;
+  saveOfflineUsers(users);
+  return { ...updated };
+}
+
+function claimAchievementOffline(achievementId: string): UserProfile {
+  const key = sessionToken?.replace('offline:', '') ?? '';
+  const users = loadOfflineUsers();
+  const user = users[key];
+  if (!user) throw new Error('ابتدا وارد حساب شوید.');
+  const norm = normalizeDailyQuests(user.profile);
+  const achDef = ACHIEVEMENTS.find((a) => a.id === achievementId);
+  if (!achDef) throw new Error('دستاورد نامعتبر است.');
+  if (norm.claimedAchievements?.includes(achievementId)) {
+    throw new Error('جایزه این دستاورد قبلاً دریافت شده است.');
+  }
+  const prog = achDef.getProgress(norm);
+  if (prog.current < prog.goal) throw new Error('این دستاورد هنوز تکمیل نشده است.');
+  const updated = claimAchievement(norm, achievementId);
+  user.profile = updated;
+  saveOfflineUsers(users);
+  return { ...updated };
+}
+
 function syncRunOffline(input: RunSyncInput): UserProfile {
   const key = sessionToken?.replace('offline:', '') ?? '';
   const users = loadOfflineUsers();
@@ -191,6 +258,16 @@ function syncRunOffline(input: RunSyncInput): UserProfile {
         .slice(0, 5);
     }
   }
+  user.profile = applyRunProgressToProfile(user.profile, {
+    kills: input.kills,
+    floorsCleared: input.floorsCleared ?? 0,
+    chestsOpened: input.chestsOpened ?? 0,
+    bossesDefeated: input.bossesDefeated ?? 0,
+    relicsCollected: input.relicsCollected ?? 0,
+    perfectFloors: input.perfectFloors ?? 0,
+    maxCombo: input.maxCombo ?? 0,
+    dailyCompleted: Boolean(input.dailyCompleted),
+  });
   saveOfflineUsers(users);
   return { ...user.profile };
 }
@@ -406,6 +483,88 @@ export interface RunSyncInput {
   heroId: HeroId;
   rank: RunRank;
   consumedItems?: ConsumableId[];
+  floorsCleared?: number;
+  chestsOpened?: number;
+  bossesDefeated?: number;
+  relicsCollected?: number;
+  perfectFloors?: number;
+  maxCombo?: number;
+  dailyCompleted?: boolean;
+}
+
+export async function refreshProfileOnAccount(): Promise<UserProfile | null> {
+  if (!sessionToken) return null;
+  if (offlineMode || isFileProtocol()) {
+    const key = sessionToken.replace('offline:', '');
+    const users = loadOfflineUsers();
+    return users[key]?.profile ? { ...users[key].profile } : null;
+  }
+  try {
+    const res = await apiRequest<{ profile: UserProfile }>('/api/profile');
+    return res.profile;
+  } catch {
+    return null;
+  }
+}
+
+export async function spinWheelOnAccount(): Promise<{
+  prize: WheelPrize;
+  prizeIndex: number;
+  profile: UserProfile;
+}> {
+  if (offlineMode || isFileProtocol()) {
+    return spinWheelOffline();
+  }
+  try {
+    return await apiRequest<{ prize: WheelPrize; prizeIndex: number; profile: UserProfile }>(
+      '/api/rewards/spin-wheel',
+      { method: 'POST' }
+    );
+  } catch (err) {
+    if (err instanceof BackendUnavailableError) {
+      offlineMode = true;
+      return spinWheelOffline();
+    }
+    throw err;
+  }
+}
+
+export async function claimQuestOnAccount(questId: string): Promise<UserProfile> {
+  if (offlineMode || isFileProtocol()) {
+    return claimQuestOffline(questId);
+  }
+  try {
+    const res = await apiRequest<{ profile: UserProfile }>('/api/rewards/claim-quest', {
+      method: 'POST',
+      body: { questId },
+    });
+    return res.profile;
+  } catch (err) {
+    if (err instanceof BackendUnavailableError) {
+      offlineMode = true;
+      return claimQuestOffline(questId);
+    }
+    throw err;
+  }
+}
+
+export async function claimAchievementOnAccount(achievementId: string): Promise<UserProfile> {
+  if (offlineMode || isFileProtocol()) {
+    return claimAchievementOffline(achievementId);
+  }
+  try {
+    const res = await apiRequest<{ profile: UserProfile }>('/api/rewards/claim-achievement', {
+      method: 'POST',
+      body: { achievementId },
+    });
+    return res.profile;
+  } catch (err) {
+    if (err instanceof BackendUnavailableError) {
+      offlineMode = true;
+      return claimAchievementOffline(achievementId);
+    }
+    throw err;
+  }
 }
 
 export async function syncRunOnAccount(input: RunSyncInput): Promise<UserProfile> {

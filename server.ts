@@ -3,9 +3,22 @@ import fs from 'node:fs';
 import path from 'node:path';
 import express from 'express';
 import {
+  ACHIEVEMENTS,
+  DAILY_QUESTS,
+  WHEEL_PRIZES,
+  applyRunProgressToProfile,
+  applyWheelPrize,
+  canSpinWheelToday,
+  claimAchievement,
+  claimDailyQuest,
+  normalizeDailyQuests,
+  pickWheelPrizeIndex,
+} from './src/game/meta.ts';
+import {
   HEROES,
   SHOP_CONSUMABLES,
   SHOP_UPGRADES,
+  createDefaultStats,
   createDefaultUserProfile,
 } from './src/game/types.ts';
 import type {
@@ -13,6 +26,7 @@ import type {
   HeroId,
   HighScoreEntry,
   LeaderboardEntry,
+  ProfileLifetimeStats,
   RunRank,
   UpgradeId,
   UserProfile,
@@ -147,6 +161,32 @@ function clampInt(raw: unknown, min: number, max: number): number {
   return Math.max(min, Math.min(max, Math.round(n)));
 }
 
+function sanitizeStats(raw?: Partial<ProfileLifetimeStats>): ProfileLifetimeStats {
+  const base = createDefaultStats();
+  if (!raw || typeof raw !== 'object') return base;
+  return {
+    totalChests: clampInt(raw.totalChests ?? 0, 0, 1_000_000),
+    bossesDefeated: clampInt(raw.bossesDefeated ?? 0, 0, 1_000_000),
+    wheelsSpun: clampInt(raw.wheelsSpun ?? 0, 0, 1_000_000),
+    maxComboEver: clampInt(raw.maxComboEver ?? 0, 0, 10_000),
+    perfectFloorsEver: clampInt(raw.perfectFloorsEver ?? 0, 0, 1_000),
+    dailyRunsCompleted: clampInt(raw.dailyRunsCompleted ?? 0, 0, 1_000_000),
+    relicsCollected: clampInt(raw.relicsCollected ?? 0, 0, 1_000_000),
+  };
+}
+
+function sanitizeQuestProgress(raw: unknown): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (!raw || typeof raw !== 'object') return out;
+  for (const q of DAILY_QUESTS) {
+    const val = (raw as Record<string, unknown>)[q.id];
+    if (val !== undefined) {
+      out[q.id] = clampInt(val, 0, 1_000_000);
+    }
+  }
+  return out;
+}
+
 function sanitizeProfile(profile: UserProfile): UserProfile {
   const fallback = createDefaultUserProfile(profile.username);
   const validUnlocked: HeroId[] = Array.isArray(profile.unlockedHeroes)
@@ -158,16 +198,19 @@ function sanitizeProfile(profile: UserProfile): UserProfile {
     ? profile.selectedHero
     : 'knight';
 
-  return {
+  const validQuestIds = new Set(DAILY_QUESTS.map((q) => q.id));
+  const validAchIds = new Set(ACHIEVEMENTS.map((a) => a.id));
+
+  const cleaned: UserProfile = {
     username: profile.username,
     walletCoins: Math.max(0, Math.round(profile.walletCoins ?? 0)),
     unlockedHeroes: Array.from(new Set(validUnlocked)) as HeroId[],
     selectedHero,
     inventory: {
       potion_red: clampInt(profile.inventory?.potion_red ?? 0, 0, 5),
-      potion_blue: clampInt(profile.inventory?.potion_blue ?? 0, 0, 3),
-      potion_green: clampInt(profile.inventory?.potion_green ?? 0, 0, 3),
-      potion_swift: clampInt(profile.inventory?.potion_swift ?? 0, 0, 3),
+      potion_blue: clampInt(profile.inventory?.potion_blue ?? 0, 0, 5),
+      potion_green: clampInt(profile.inventory?.potion_green ?? 0, 0, 5),
+      potion_swift: clampInt(profile.inventory?.potion_swift ?? 0, 0, 5),
     },
     upgrades: {
       max_hp: clampInt(profile.upgrades?.max_hp ?? 0, 0, 3),
@@ -180,9 +223,20 @@ function sanitizeProfile(profile: UserProfile): UserProfile {
     topScores: Array.isArray(profile.topScores) ? profile.topScores.slice(0, 5) : [],
     totalRuns: Math.max(0, Math.round(profile.totalRuns ?? 0)),
     totalKills: Math.max(0, Math.round(profile.totalKills ?? 0)),
+    lastWheelDate: typeof profile.lastWheelDate === 'string' ? profile.lastWheelDate.slice(0, 16) : '',
+    questsDate: typeof profile.questsDate === 'string' ? profile.questsDate.slice(0, 16) : '',
+    questProgress: sanitizeQuestProgress(profile.questProgress),
+    claimedQuests: Array.isArray(profile.claimedQuests)
+      ? Array.from(new Set(profile.claimedQuests.filter((id) => validQuestIds.has(id))))
+      : [],
+    claimedAchievements: Array.isArray(profile.claimedAchievements)
+      ? Array.from(new Set(profile.claimedAchievements.filter((id) => validAchIds.has(id))))
+      : [],
+    stats: sanitizeStats(profile.stats),
     createdAt: profile.createdAt || fallback.createdAt,
     updatedAt: profile.updatedAt || fallback.updatedAt,
   };
+  return normalizeDailyQuests(cleaned);
 }
 
 async function startServer(): Promise<void> {
@@ -403,6 +457,96 @@ async function startServer(): Promise<void> {
     res.json({ profile });
   });
 
+  app.post('/api/rewards/spin-wheel', (req, res) => {
+    const auth = getAuthenticatedUser(req);
+    if (!auth) {
+      res.status(401).json({ error: 'ابتدا وارد حساب کاربری شوید.' });
+      return;
+    }
+    const profile = sanitizeProfile(auth.record.profile);
+    if (!canSpinWheelToday(profile)) {
+      res.status(400).json({ error: 'امروز گردونه را چرخانده‌اید. فردا دوباره سر بزنید!' });
+      return;
+    }
+    const rngValue = crypto.randomInt(0, 1_000_000) / 1_000_000;
+    const prizeIndex = pickWheelPrizeIndex(rngValue);
+    const prize = WHEEL_PRIZES[prizeIndex];
+    const updated = applyWheelPrize(profile, prize);
+    auth.record.profile = updated;
+    try {
+      writeUserRecord(auth.record);
+    } catch {
+      res.status(503).json({ error: 'STORAGE_UNAVAILABLE' });
+      return;
+    }
+    res.json({ prize, prizeIndex, profile: sanitizeProfile(updated) });
+  });
+
+  app.post('/api/rewards/claim-quest', (req, res) => {
+    const auth = getAuthenticatedUser(req);
+    if (!auth) {
+      res.status(401).json({ error: 'ابتدا وارد حساب کاربری شوید.' });
+      return;
+    }
+    const questId = typeof req.body?.questId === 'string' ? req.body.questId : '';
+    const questDef = DAILY_QUESTS.find((q) => q.id === questId);
+    if (!questDef) {
+      res.status(400).json({ error: 'مأموریت نامعتبر است.' });
+      return;
+    }
+    const profile = sanitizeProfile(auth.record.profile);
+    if (profile.claimedQuests?.includes(questId)) {
+      res.status(400).json({ error: 'جایزه این مأموریت قبلاً دریافت شده است.' });
+      return;
+    }
+    if ((profile.questProgress?.[questId] ?? 0) < questDef.goal) {
+      res.status(400).json({ error: 'این مأموریت هنوز تکمیل نشده است.' });
+      return;
+    }
+    const updated = claimDailyQuest(profile, questId);
+    auth.record.profile = updated;
+    try {
+      writeUserRecord(auth.record);
+    } catch {
+      res.status(503).json({ error: 'STORAGE_UNAVAILABLE' });
+      return;
+    }
+    res.json({ profile: sanitizeProfile(updated) });
+  });
+
+  app.post('/api/rewards/claim-achievement', (req, res) => {
+    const auth = getAuthenticatedUser(req);
+    if (!auth) {
+      res.status(401).json({ error: 'ابتدا وارد حساب کاربری شوید.' });
+      return;
+    }
+    const achId = typeof req.body?.achievementId === 'string' ? req.body.achievementId : '';
+    const achDef = ACHIEVEMENTS.find((a) => a.id === achId);
+    if (!achDef) {
+      res.status(400).json({ error: 'دستاورد نامعتبر است.' });
+      return;
+    }
+    const profile = sanitizeProfile(auth.record.profile);
+    if (profile.claimedAchievements?.includes(achId)) {
+      res.status(400).json({ error: 'جایزه این دستاورد قبلاً دریافت شده است.' });
+      return;
+    }
+    const prog = achDef.getProgress(profile);
+    if (prog.current < prog.goal) {
+      res.status(400).json({ error: 'این دستاورد هنوز تکمیل نشده است.' });
+      return;
+    }
+    const updated = claimAchievement(profile, achId);
+    auth.record.profile = updated;
+    try {
+      writeUserRecord(auth.record);
+    } catch {
+      res.status(503).json({ error: 'STORAGE_UNAVAILABLE' });
+      return;
+    }
+    res.json({ profile: sanitizeProfile(updated) });
+  });
+
   app.post('/api/profile/sync-run', (req, res) => {
     const auth = getAuthenticatedUser(req);
     if (!auth) {
@@ -410,10 +554,10 @@ async function startServer(): Promise<void> {
       return;
     }
     const body = req.body ?? {};
-    const coinsEarned = clampInt(body.coinsEarned ?? 0, 0, 5000);
-    const score = clampInt(body.score ?? 0, 0, 500000);
-    const kills = clampInt(body.kills ?? 0, 0, 500);
-    const floor = clampInt(body.floor ?? 1, 1, 30);
+    const coinsEarned = clampInt(body.coinsEarned ?? 0, 0, 25000);
+    const score = clampInt(body.score ?? 0, 0, 5000000);
+    const kills = clampInt(body.kills ?? 0, 0, 10000);
+    const floor = clampInt(body.floor ?? 1, 1, 999);
     const victory = Boolean(body.victory);
     const finishRun = Boolean(body.finishRun);
     const rawHero = body.heroId as HeroId;
@@ -427,7 +571,7 @@ async function startServer(): Promise<void> {
         )
       : [];
 
-    const profile = sanitizeProfile(auth.record.profile);
+    let profile = sanitizeProfile(auth.record.profile);
     profile.walletCoins += coinsEarned;
 
     for (const item of consumedItems) {
@@ -458,6 +602,17 @@ async function startServer(): Promise<void> {
       }
     }
 
+    profile = applyRunProgressToProfile(profile, {
+      kills,
+      floorsCleared: clampInt(body.floorsCleared ?? 0, 0, 500),
+      chestsOpened: clampInt(body.chestsOpened ?? 0, 0, 500),
+      bossesDefeated: clampInt(body.bossesDefeated ?? 0, 0, 100),
+      relicsCollected: clampInt(body.relicsCollected ?? 0, 0, 100),
+      perfectFloors: clampInt(body.perfectFloors ?? 0, 0, 500),
+      maxCombo: clampInt(body.maxCombo ?? 0, 0, 1000),
+      dailyCompleted: Boolean(body.dailyCompleted),
+    });
+
     auth.record.profile = profile;
     try {
       writeUserRecord(auth.record);
@@ -465,7 +620,7 @@ async function startServer(): Promise<void> {
       res.status(503).json({ error: 'STORAGE_UNAVAILABLE' });
       return;
     }
-    res.json({ profile });
+    res.json({ profile: sanitizeProfile(profile) });
   });
 
   app.get('/api/leaderboard', (_req, res) => {
