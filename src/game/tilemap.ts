@@ -7,8 +7,8 @@ export const SHEET_STRIDE = SHEET_TILE_SIZE + SHEET_GAP; // 17px verified across
 
 export const TILE_SPRITES: Record<TileKind, SpriteCoord> = {
   void: { col: 0, row: 0 },
-  earth: { col: 1, row: 0 },
-  wall: { col: 4, row: 3 },
+  earth: { col: 0, row: 0 },
+  wall: { col: 1, row: 3 },
   wall_banner: { col: 5, row: 2 },
   wall_grate: { col: 4, row: 2 },
   wall_fountain_top: { col: 8, row: 0 },
@@ -19,7 +19,7 @@ export const TILE_SPRITES: Record<TileKind, SpriteCoord> = {
   wall_door_open_r: { col: 11, row: 2 },
   floor: { col: 0, row: 4 },
   floor_pebble: { col: 6, row: 3 },
-  floor_basin: { col: 8, row: 2 },
+  floor_basin: { col: 8, row: 3 },
   floor_hatch: { col: 6, row: 5 },
   pillar_top: { col: 6, row: 0 },
   pillar_mid: { col: 6, row: 1 },
@@ -29,25 +29,81 @@ export const TILE_SPRITES: Record<TileKind, SpriteCoord> = {
   rail_tr: { col: 11, row: 5 },
   rail_bl: { col: 9, row: 7 },
   rail_br: { col: 11, row: 7 },
-  pit: { col: 4, row: 1 },
+  pit: { col: 4, row: 0 },
 };
+
+export const WALL_RUN_SPRITES = {
+  left: { col: 4, row: 3 },
+  midA: { col: 4, row: 3 },
+  midB: { col: 4, row: 3 },
+  right: { col: 4, row: 3 },
+  single: { col: 4, row: 3 },
+} as const;
+
+export const DOOR_ARCH_SPRITES = {
+  left: { col: 10, row: 0 },
+  right: { col: 11, row: 0 },
+} as const;
+
+export const RAIL_SPRITES = {
+  hTop: { col: 10, row: 5 },
+  hBot: { col: 10, row: 7 },
+  hLeftEnd: { col: 7, row: 6 },
+  hRightEnd: { col: 8, row: 6 },
+  vLeft: { col: 9, row: 6 },
+  vRight: { col: 11, row: 6 },
+  vTopEnd: { col: 7, row: 5 },
+  vBotEnd: { col: 8, row: 5 },
+} as const;
+
+export const FENCE_SPRITES = {
+  left: { col: 4, row: 6 },
+  mid: { col: 5, row: 6 },
+  right: { col: 6, row: 6 },
+} as const;
+
+export const MINECART_SPRITES = {
+  horizontal: { col: 6, row: 4 },
+  vertical: { col: 7, row: 4 },
+} as const;
 
 export const FLOOR_VARIANTS: SpriteCoord[] = [
   { col: 0, row: 4 },
+  { col: 0, row: 4 },
+  { col: 0, row: 4 },
+  { col: 0, row: 4 },
+  { col: 0, row: 4 },
+  { col: 0, row: 4 },
+  { col: 0, row: 4 },
   { col: 1, row: 4 },
-  { col: 2, row: 4 },
-  { col: 3, row: 4 },
-  { col: 4, row: 4 },
-  { col: 5, row: 4 },
 ];
 
 export const EARTH_VARIANTS: SpriteCoord[] = [
-  { col: 1, row: 0 },
-  { col: 1, row: 0 },
-  { col: 1, row: 0 },
-  { col: 3, row: 0 },
-  { col: 3, row: 0 },
-  { col: 1, row: 0 },
+  { col: 0, row: 0 },
+  { col: 0, row: 0 },
+  { col: 0, row: 0 },
+  { col: 0, row: 0 },
+  { col: 0, row: 0 },
+  { col: 0, row: 0 },
+  { col: 0, row: 0 },
+  { col: 0, row: 0 },
+  { col: 0, row: 0 },
+  { col: 0, row: 0 },
+  { col: 0, row: 0 },
+  { col: 0, row: 0 },
+  { col: 0, row: 0 },
+  { col: 0, row: 0 },
+  { col: 0, row: 0 },
+  { col: 0, row: 0 },
+  { col: 0, row: 0 },
+  { col: 0, row: 0 },
+  { col: 0, row: 0 },
+  { col: 0, row: 0 },
+  { col: 0, row: 0 },
+  { col: 0, row: 0 },
+  { col: 0, row: 0 },
+  { col: 0, row: 0 },
+  { col: 0, row: 1 },
   { col: 0, row: 1 },
   { col: 0, row: 2 },
 ];
@@ -82,7 +138,38 @@ export const ITEM_SPRITES = {
 export interface TileSheetAssets {
   image: HTMLImageElement;
   whiteSheet: HTMLCanvasElement;
+  pillarTopClean: HTMLCanvasElement;
+  pillarMidClean: HTMLCanvasElement;
   loaded: boolean;
+}
+
+function makeCleanPillarTile(img: HTMLImageElement, coord: SpriteCoord): HTMLCanvasElement {
+  const c = document.createElement('canvas');
+  c.width = SHEET_TILE_SIZE;
+  c.height = SHEET_TILE_SIZE;
+  const ctx = c.getContext('2d');
+  if (!ctx) return c;
+  ctx.drawImage(
+    img,
+    coord.col * SHEET_STRIDE,
+    coord.row * SHEET_STRIDE,
+    SHEET_TILE_SIZE,
+    SHEET_TILE_SIZE,
+    0,
+    0,
+    SHEET_TILE_SIZE,
+    SHEET_TILE_SIZE
+  );
+  const id = ctx.getImageData(0, 0, SHEET_TILE_SIZE, SHEET_TILE_SIZE);
+  const d = id.data;
+  // Strip outer #763b36 brown wall background baked into Kenney's pillar tiles
+  for (let i = 0; i < d.length; i += 4) {
+    if (d[i] === 0x76 && d[i + 1] === 0x3b && d[i + 2] === 0x36) {
+      d[i + 3] = 0;
+    }
+  }
+  ctx.putImageData(id, 0, 0);
+  return c;
 }
 
 export function loadTileSheet(onLoad?: () => void): TileSheetAssets {
@@ -91,6 +178,8 @@ export function loadTileSheet(onLoad?: () => void): TileSheetAssets {
   const assets: TileSheetAssets = {
     image: img,
     whiteSheet: whiteCanvas,
+    pillarTopClean: document.createElement('canvas'),
+    pillarMidClean: document.createElement('canvas'),
     loaded: false,
   };
 
@@ -104,6 +193,8 @@ export function loadTileSheet(onLoad?: () => void): TileSheetAssets {
       wctx.fillStyle = '#fff9eb';
       wctx.fillRect(0, 0, img.width, img.height);
     }
+    assets.pillarTopClean = makeCleanPillarTile(img, TILE_SPRITES.pillar_top);
+    assets.pillarMidClean = makeCleanPillarTile(img, TILE_SPRITES.pillar_mid);
     assets.loaded = true;
     onLoad?.();
   };

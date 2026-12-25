@@ -20,13 +20,18 @@ import {
   shouldUnlockExitDoor,
 } from './rules';
 import {
+  DOOR_ARCH_SPRITES,
   drawTileSprite,
   EARTH_VARIANTS,
+  FENCE_SPRITES,
   FLOOR_VARIANTS,
   ITEM_SPRITES,
   loadTileSheet,
+  MINECART_SPRITES,
   PROP_SPRITES,
+  RAIL_SPRITES,
   TILE_SPRITES,
+  WALL_RUN_SPRITES,
   type TileSheetAssets,
 } from './tilemap';
 import { generateMerchantOffers, getDailyChallengeInfo, type DailyChallengeInfo } from './meta';
@@ -2725,6 +2730,39 @@ export class DungeonEngine {
     } as const;
     const biomeTint = floorTintMap[f.floorStyle];
 
+    const OUT = '#3f2631';
+    const HI = '#c0cbdc';
+    const MID = '#8b9bb4';
+    const DK = '#52607c';
+
+    const getTileSafe = (tx: number, ty: number) => {
+      if (tx < 0 || tx >= f.width || ty < 0 || ty >= f.height) return 'earth';
+      return f.tiles[ty * f.width + tx];
+    };
+    const isWallFaceTile = (t: string) =>
+      t === 'wall' ||
+      t === 'wall_banner' ||
+      t === 'wall_grate' ||
+      t === 'wall_fountain_mid' ||
+      t === 'wall_door_closed_l' ||
+      t === 'wall_door_closed_r' ||
+      t === 'wall_door_open_l' ||
+      t === 'wall_door_open_r';
+    const isRoomOpenTile = (t: string) =>
+      t !== 'earth' && t !== 'void' && !isWallFaceTile(t) && t !== 'wall_fountain_top';
+    const isRailTile = (t: string) => t.startsWith('rail_');
+
+    // Precompute which rows/cols hold bottom/right rail loop corners for directional alignment
+    const botRailRows = new Set<number>();
+    const rightRailCols = new Set<number>();
+    for (let ry = 0; ry < f.height; ry++) {
+      for (let rx = 0; rx < f.width; rx++) {
+        const rt = f.tiles[ry * f.width + rx];
+        if (rt === 'rail_bl' || rt === 'rail_br') botRailRows.add(ry);
+        if (rt === 'rail_tr' || rt === 'rail_br') rightRailCols.add(rx);
+      }
+    }
+
     for (let y = startY; y <= endY; y++) {
       for (let x = startX; x <= endX; x++) {
         const inBounds = x >= 0 && x < f.width && y >= 0 && y < f.height;
@@ -2748,25 +2786,298 @@ export class DungeonEngine {
           ctx.fillRect(px - 0.3, py - 0.3, WORLD_TILE + 0.6, WORLD_TILE + 0.6);
           const coord = EARTH_VARIANTS[hash % EARTH_VARIANTS.length];
           drawTileSprite(ctx, this.sheet, coord, px, py);
-        } else if (
-          tile === 'rail_h' ||
-          tile === 'rail_v' ||
-          tile === 'rail_tl' ||
-          tile === 'rail_tr' ||
-          tile === 'rail_bl' ||
-          tile === 'rail_br' ||
-          tile === 'floor_hatch'
-        ) {
+
+          // Check surrounding room geometry for 8-way stone parapet walls & door arches
+          const sTile = getTileSafe(x, y + 1);
+          const sWallFace = isWallFaceTile(sTile);
+          const nOpen = isRoomOpenTile(getTileSafe(x, y - 1));
+          const sOpen = isRoomOpenTile(sTile);
+          const eOpen = isRoomOpenTile(getTileSafe(x + 1, y));
+          const wOpen = isRoomOpenTile(getTileSafe(x - 1, y));
+          const neOpen = isRoomOpenTile(getTileSafe(x + 1, y - 1));
+          const nwOpen = isRoomOpenTile(getTileSafe(x - 1, y - 1));
+          const seOpen = isRoomOpenTile(getTileSafe(x + 1, y + 1));
+          const swOpen = isRoomOpenTile(getTileSafe(x - 1, y + 1));
+
+          if (sTile === 'wall_door_closed_l' || sTile === 'wall_door_open_l') {
+            drawTileSprite(ctx, this.sheet, DOOR_ARCH_SPRITES.left, px, py);
+          } else if (sTile === 'wall_door_closed_r' || sTile === 'wall_door_open_r') {
+            drawTileSprite(ctx, this.sheet, DOOR_ARCH_SPRITES.right, px, py);
+          } else if (nOpen || sOpen || eOpen || wOpen || sWallFace || neOpen || nwOpen || seOpen || swOpen) {
+            const capSouth = sWallFace || sOpen;
+            const capNE = neOpen && !nOpen && !eOpen;
+            const capNW = nwOpen && !nOpen && !wOpen;
+            const capSE = seOpen && !capSouth && !eOpen;
+            const capSW = swOpen && !capSouth && !wOpen;
+
+            // Pass 1: crisp outer dark stone outline (#3f2631) so all corners fuse seamlessly
+            ctx.fillStyle = OUT;
+            if (capSouth) ctx.fillRect(px, py + 11, WORLD_TILE, 5);
+            if (nOpen) ctx.fillRect(px, py, WORLD_TILE, 5);
+            if (eOpen) ctx.fillRect(px + 11, py, 5, WORLD_TILE);
+            if (wOpen) ctx.fillRect(px, py, 5, WORLD_TILE);
+            if (capNE) ctx.fillRect(px + 11, py, 5, 5);
+            if (capNW) ctx.fillRect(px, py, 5, 5);
+            if (capSE) ctx.fillRect(px + 11, py + 11, 5, 5);
+            if (capSW) ctx.fillRect(px, py + 11, 5, 5);
+
+            // Subtle drop lip under south wall rim
+            if (nOpen) {
+              ctx.fillStyle = 'rgba(38, 22, 30, 0.34)';
+              ctx.fillRect(px, py + 5, WORLD_TILE, 1.5);
+            }
+
+            // Pass 2: inner stone bevel (#c0cbdc highlight / #8b9bb4 depth) fused across joints
+            if (capSouth) {
+              ctx.fillStyle = HI;
+              ctx.fillRect(px, py + 12, WORLD_TILE, 2);
+              ctx.fillStyle = MID;
+              ctx.fillRect(px, py + 14, WORLD_TILE, 2);
+              // Keep vertical side outline cleanly sealed at non-continuing edges
+              if (!isWallFaceTile(getTileSafe(x - 1, y + 1)) && !isRoomOpenTile(getTileSafe(x - 1, y + 1)) && !wOpen) {
+                ctx.fillStyle = OUT;
+                ctx.fillRect(px, py + 11, 1, 5);
+              }
+              if (!isWallFaceTile(getTileSafe(x + 1, y + 1)) && !isRoomOpenTile(getTileSafe(x + 1, y + 1)) && !eOpen) {
+                ctx.fillStyle = OUT;
+                ctx.fillRect(px + 15, py + 11, 1, 5);
+              }
+            }
+            if (nOpen) {
+              ctx.fillStyle = HI;
+              ctx.fillRect(px, py + 1, WORLD_TILE, 2);
+              ctx.fillStyle = MID;
+              ctx.fillRect(px, py + 3, WORLD_TILE, 1);
+            }
+            if (eOpen) {
+              ctx.fillStyle = HI;
+              ctx.fillRect(px + 12, py, 2, WORLD_TILE);
+              ctx.fillStyle = MID;
+              ctx.fillRect(px + 14, py, 1, WORLD_TILE);
+            }
+            if (wOpen) {
+              ctx.fillStyle = MID;
+              ctx.fillRect(px + 1, py, 1, WORLD_TILE);
+              ctx.fillStyle = HI;
+              ctx.fillRect(px + 2, py, 2, WORLD_TILE);
+            }
+            // Diagonal bevel dots
+            ctx.fillStyle = HI;
+            if (capNE) ctx.fillRect(px + 12, py + 1, 3, 3);
+            if (capNW) ctx.fillRect(px + 1, py + 1, 3, 3);
+            if (capSE) ctx.fillRect(px + 12, py + 12, 3, 3);
+            if (capSW) ctx.fillRect(px + 1, py + 12, 3, 3);
+            // Smooth T/L joint fills where roof cap meets side wall
+            if (capSouth && eOpen) {
+              ctx.fillStyle = HI;
+              ctx.fillRect(px + 12, py + 12, 2, 4);
+              ctx.fillStyle = MID;
+              ctx.fillRect(px + 14, py + 12, 1, 4);
+            }
+            if (capSouth && wOpen) {
+              ctx.fillStyle = HI;
+              ctx.fillRect(px + 2, py + 12, 2, 4);
+              ctx.fillStyle = MID;
+              ctx.fillRect(px + 1, py + 12, 1, 4);
+            }
+            if (nOpen && eOpen) {
+              ctx.fillStyle = HI;
+              ctx.fillRect(px + 12, py + 1, 2, 3);
+            }
+            if (nOpen && wOpen) {
+              ctx.fillStyle = HI;
+              ctx.fillRect(px + 2, py + 1, 2, 3);
+            }
+            // Clean mortar seam lines every 16px on straight parapet walls
+            ctx.fillStyle = 'rgba(63, 38, 49, 0.28)';
+            if (nOpen && (x & 1) === 0) ctx.fillRect(px + 8, py + 1, 1, 3);
+            if (capSouth && (x & 1) === 0) ctx.fillRect(px + 8, py + 12, 1, 3);
+            if (eOpen && (y & 1) === 0) ctx.fillRect(px + 12, py + 8, 3, 1);
+            if (wOpen && (y & 1) === 0) ctx.fillRect(px + 1, py + 8, 3, 1);
+          }
+        } else if (tile === 'wall') {
+          const leftWall = isWallFaceTile(getTileSafe(x - 1, y));
+          const rightWall = isWallFaceTile(getTileSafe(x + 1, y));
+          const wallSprite =
+            !leftWall && !rightWall
+              ? WALL_RUN_SPRITES.single
+              : !leftWall
+              ? WALL_RUN_SPRITES.left
+              : !rightWall
+              ? WALL_RUN_SPRITES.right
+              : (x & 1) === 0
+              ? WALL_RUN_SPRITES.midA
+              : WALL_RUN_SPRITES.midB;
+          drawTileSprite(ctx, this.sheet, wallSprite, px, py);
+          // Blend vertical stone side cap smoothly when flanking room floor
+          if (isRoomOpenTile(getTileSafe(x - 1, y))) {
+            ctx.fillStyle = OUT;
+            ctx.fillRect(px, py, 1, WORLD_TILE);
+            ctx.fillStyle = HI;
+            ctx.fillRect(px + 1, py, 1, WORLD_TILE);
+          }
+          if (isRoomOpenTile(getTileSafe(x + 1, y))) {
+            ctx.fillStyle = OUT;
+            ctx.fillRect(px + 15, py, 1, WORLD_TILE);
+            ctx.fillStyle = HI;
+            ctx.fillRect(px + 14, py, 1, WORLD_TILE);
+          }
+        } else if (tile === 'wall_fountain_top') {
+          ctx.fillStyle = '#763b36';
+          ctx.fillRect(px - 0.3, py - 0.3, WORLD_TILE + 0.6, WORLD_TILE + 0.6);
+          if (isWallFaceTile(getTileSafe(x - 1, y + 1)) || isWallFaceTile(getTileSafe(x + 1, y + 1))) {
+            ctx.fillStyle = OUT;
+            ctx.fillRect(px, py + 11, WORLD_TILE, 5);
+            ctx.fillStyle = HI;
+            ctx.fillRect(px, py + 12, WORLD_TILE, 2);
+            ctx.fillStyle = MID;
+            ctx.fillRect(px, py + 14, WORLD_TILE, 2);
+          }
+          drawTileSprite(ctx, this.sheet, TILE_SPRITES.wall_fountain_top, px, py);
+        } else if (tile === 'pit') {
+          // 4-sided recessed chasm pit autotiling
+          const pN = getTileSafe(x, y - 1) === 'pit';
+          const pS = getTileSafe(x, y + 1) === 'pit';
+          const pW = getTileSafe(x - 1, y) === 'pit';
+          const pE = getTileSafe(x + 1, y) === 'pit';
+
+          ctx.fillStyle = '#24141d';
+          ctx.fillRect(px - 0.3, py - 0.3, WORLD_TILE + 0.6, WORLD_TILE + 0.6);
+
+          if (!pN) {
+            // Recessed north brick chasm wall descending into dark abyss
+            ctx.fillStyle = OUT;
+            ctx.fillRect(px, py, WORLD_TILE, 9);
+            ctx.fillStyle = HI;
+            ctx.fillRect(px, py + 1, WORLD_TILE, 1);
+            ctx.fillStyle = MID;
+            ctx.fillRect(px, py + 2, WORLD_TILE, 2);
+            ctx.fillStyle = DK;
+            ctx.fillRect(px, py + 5, WORLD_TILE, 3);
+            ctx.fillStyle = OUT;
+            ctx.fillRect(px, py + 4, WORLD_TILE, 1);
+            ctx.fillRect(px + (x % 2 === 0 ? 5 : 9), py + 5, 1, 3);
+            ctx.fillRect(px + (x % 2 === 0 ? 12 : 3), py + 5, 1, 3);
+            ctx.fillStyle = 'rgba(0,0,0,0.45)';
+            ctx.fillRect(px, py + 9, WORLD_TILE, 2);
+          }
+          if (!pS) {
+            ctx.fillStyle = OUT;
+            ctx.fillRect(px, py + 13, WORLD_TILE, 3);
+            ctx.fillStyle = MID;
+            ctx.fillRect(px, py + 14, WORLD_TILE, 1);
+            ctx.fillStyle = HI;
+            ctx.fillRect(px, py + 13, WORLD_TILE, 1);
+          }
+          if (!pW) {
+            ctx.fillStyle = OUT;
+            ctx.fillRect(px, py, 3, WORLD_TILE);
+            ctx.fillStyle = MID;
+            ctx.fillRect(px + 1, py, 1, WORLD_TILE);
+          }
+          if (!pE) {
+            ctx.fillStyle = OUT;
+            ctx.fillRect(px + 13, py, 3, WORLD_TILE);
+            ctx.fillStyle = MID;
+            ctx.fillRect(px + 14, py, 1, WORLD_TILE);
+          }
+        } else if (tile === 'floor_hatch') {
           isWalkableSurface = true;
           ctx.fillStyle = '#eaa56c';
           ctx.fillRect(px - 0.3, py - 0.3, WORLD_TILE + 0.6, WORLD_TILE + 0.6);
           drawTileSprite(ctx, this.sheet, FLOOR_VARIANTS[0], px, py);
-          drawTileSprite(ctx, this.sheet, TILE_SPRITES[tile], px, py);
+          const hN = getTileSafe(x, y - 1) === 'floor_hatch';
+          const hS = getTileSafe(x, y + 1) === 'floor_hatch';
+          const hW = getTileSafe(x - 1, y) === 'floor_hatch';
+          const hE = getTileSafe(x + 1, y) === 'floor_hatch';
+          if (hN || hS || hW || hE) {
+            // 4-sided autotiled royal crimson carpet with continuous gold trim & fringes
+            const padL = hW ? 0 : 1;
+            const padR = hE ? 0 : 1;
+            const padT = hN ? 0 : 1;
+            const padB = hS ? 0 : 1;
+            ctx.fillStyle = '#3f2631';
+            ctx.fillRect(px, py, WORLD_TILE, WORLD_TILE);
+            ctx.fillStyle = '#6f1e2c';
+            ctx.fillRect(px + padL, py + padT, WORLD_TILE - padL - padR, WORLD_TILE - padT - padB);
+            const inL = hW ? 0 : 3;
+            const inR = hE ? 0 : 3;
+            const inT = hN ? 0 : 3;
+            const inB = hS ? 0 : 3;
+            ctx.fillStyle = '#a4283b';
+            ctx.fillRect(px + inL, py + inT, WORLD_TILE - inL - inR, WORLD_TILE - inT - inB);
+            // Outer gold borders only along exposed edges
+            ctx.fillStyle = '#feae34';
+            if (!hW) ctx.fillRect(px + 2, py + padT, 1, WORLD_TILE - padT - padB);
+            if (!hE) ctx.fillRect(px + 13, py + padT, 1, WORLD_TILE - padT - padB);
+            if (!hN) ctx.fillRect(px + padL, py + 2, WORLD_TILE - padL - padR, 1);
+            if (!hS) ctx.fillRect(px + padL, py + 13, WORLD_TILE - padL - padR, 1);
+            // Gold fringe teeth on exposed horizontal ends
+            ctx.fillStyle = '#fee761';
+            if (!hN) {
+              for (let fx = hW ? 0 : 2; fx <= (hE ? 15 : 13); fx += 2) ctx.fillRect(px + fx, py, 1, 1);
+            }
+            if (!hS) {
+              for (let fx = hW ? 0 : 2; fx <= (hE ? 15 : 13); fx += 2) ctx.fillRect(px + fx, py + 15, 1, 1);
+            }
+            // Subtle diamond crest center motif
+            ctx.fillStyle = '#d48a1e';
+            ctx.fillRect(px + 7, py + 6, 2, 4);
+            ctx.fillRect(px + 6, py + 7, 4, 2);
+            ctx.fillStyle = '#fee761';
+            ctx.fillRect(px + 7, py + 7, 2, 2);
+          } else {
+            drawTileSprite(ctx, this.sheet, TILE_SPRITES.floor_hatch, px, py);
+          }
+        } else if (isRailTile(tile)) {
+          isWalkableSurface = true;
+          ctx.fillStyle = '#eaa56c';
+          ctx.fillRect(px - 0.3, py - 0.3, WORLD_TILE + 0.6, WORLD_TILE + 0.6);
+          drawTileSprite(ctx, this.sheet, FLOOR_VARIANTS[0], px, py);
+          let coord = TILE_SPRITES[tile];
+          if (tile === 'rail_h') {
+            const rW = isRailTile(getTileSafe(x - 1, y));
+            const rE = isRailTile(getTileSafe(x + 1, y));
+            coord = !rW && rE
+              ? RAIL_SPRITES.hLeftEnd
+              : rW && !rE
+              ? RAIL_SPRITES.hRightEnd
+              : botRailRows.has(y)
+              ? RAIL_SPRITES.hBot
+              : RAIL_SPRITES.hTop;
+          } else if (tile === 'rail_v') {
+            const rN = isRailTile(getTileSafe(x, y - 1));
+            const rS = isRailTile(getTileSafe(x, y + 1));
+            coord = !rN && rS
+              ? RAIL_SPRITES.vTopEnd
+              : rN && !rS
+              ? RAIL_SPRITES.vBotEnd
+              : rightRailCols.has(x)
+              ? RAIL_SPRITES.vRight
+              : RAIL_SPRITES.vLeft;
+          }
+          drawTileSprite(ctx, this.sheet, coord, px, py);
+        } else if (tile === 'pillar_top' || tile === 'pillar_mid') {
+          isWalkableSurface = true;
+          ctx.fillStyle = '#eaa56c';
+          ctx.fillRect(px - 0.3, py - 0.3, WORLD_TILE + 0.6, WORLD_TILE + 0.6);
+          drawTileSprite(ctx, this.sheet, FLOOR_VARIANTS[0], px, py);
+          if (biomeTint) {
+            ctx.fillStyle = biomeTint;
+            ctx.fillRect(px - 0.3, py - 0.3, WORLD_TILE + 0.6, WORLD_TILE + 0.6);
+          }
+          if (this.sheet.loaded) {
+            const pCanvas =
+              tile === 'pillar_top' ? this.sheet.pillarTopClean : this.sheet.pillarMidClean;
+            ctx.drawImage(pCanvas, px, py, WORLD_TILE, WORLD_TILE);
+          }
+          isWalkableSurface = false;
         } else {
           if (tile === 'floor_pebble' || tile === 'floor_basin') {
             isWalkableSurface = true;
             ctx.fillStyle = '#eaa56c';
             ctx.fillRect(px - 0.3, py - 0.3, WORLD_TILE + 0.6, WORLD_TILE + 0.6);
+            drawTileSprite(ctx, this.sheet, FLOOR_VARIANTS[0], px, py);
           }
           drawTileSprite(ctx, this.sheet, TILE_SPRITES[tile], px, py);
         }
@@ -2776,15 +3087,23 @@ export class DungeonEngine {
           ctx.fillRect(px - 0.3, py - 0.3, WORLD_TILE + 0.6, WORLD_TILE + 0.6);
         }
 
-        // Subtle ambient occlusion strip immediately beneath northern walls
+        // Directional ambient occlusion shadows on walkable floor next to enclosing walls
         if (
           inBounds &&
-          y > 0 &&
-          (tile === 'floor' || tile === 'floor_pebble' || tile === 'floor_basin') &&
-          isSolidTile(f.tiles[(y - 1) * f.width + x])
+          (tile === 'floor' || tile === 'floor_pebble' || tile === 'floor_basin')
         ) {
-          ctx.fillStyle = 'rgba(38, 28, 38, 0.22)';
-          ctx.fillRect(px, py, WORLD_TILE, 3);
+          if (y > 0 && isSolidTile(f.tiles[(y - 1) * f.width + x]) && f.tiles[(y - 1) * f.width + x] !== 'pit') {
+            ctx.fillStyle = 'rgba(38, 28, 38, 0.24)';
+            ctx.fillRect(px, py, WORLD_TILE, 3);
+          }
+          if (getTileSafe(x - 1, y) === 'earth') {
+            ctx.fillStyle = 'rgba(38, 28, 38, 0.14)';
+            ctx.fillRect(px, py, 2, WORLD_TILE);
+          }
+          if (getTileSafe(x + 1, y) === 'earth') {
+            ctx.fillStyle = 'rgba(38, 28, 38, 0.11)';
+            ctx.fillRect(px + 14, py, 2, WORLD_TILE);
+          }
         }
       }
     }
@@ -2909,7 +3228,13 @@ export class DungeonEngine {
   private drawDepthSortedWorld(ctx: CanvasRenderingContext2D): void {
     const drawList: { y: number; draw: () => void }[] = [];
 
-    // Props
+    // Props (with directional fence end-caps and oriented minecarts)
+    const fenceCells = new Set<string>();
+    for (const p of this.floor.props) {
+      if (p.kind === 'fence') {
+        fenceCells.add(`${Math.floor(p.x / WORLD_TILE)},${Math.floor(p.y / WORLD_TILE)}`);
+      }
+    }
     for (const prop of this.floor.props) {
       drawList.push({
         y: prop.y,
@@ -2922,10 +3247,30 @@ export class DungeonEngine {
             ctx.arc(prop.x, prop.y + 1, 7.2, 0, Math.PI * 2);
             ctx.fill();
           }
+          let propSprite = PROP_SPRITES[prop.kind];
+          if (prop.kind === 'fence') {
+            const tx = Math.floor(prop.x / WORLD_TILE);
+            const ty = Math.floor(prop.y / WORLD_TILE);
+            const hasL = fenceCells.has(`${tx - 1},${ty}`);
+            const hasR = fenceCells.has(`${tx + 1},${ty}`);
+            propSprite = !hasL && hasR
+              ? FENCE_SPRITES.left
+              : hasL && !hasR
+              ? FENCE_SPRITES.right
+              : FENCE_SPRITES.mid;
+          } else if (prop.kind === 'minecart') {
+            const tx = Math.floor(prop.x / WORLD_TILE);
+            const ty = Math.floor(prop.y / WORLD_TILE);
+            const tile =
+              tx >= 0 && tx < this.floor.width && ty >= 0 && ty < this.floor.height
+                ? this.floor.tiles[ty * this.floor.width + tx]
+                : 'floor';
+            propSprite = tile === 'rail_v' ? MINECART_SPRITES.vertical : MINECART_SPRITES.horizontal;
+          }
           drawTileSprite(
             ctx,
             this.sheet,
-            PROP_SPRITES[prop.kind],
+            propSprite,
             prop.x - 8 + sx,
             prop.y - 8,
             16,

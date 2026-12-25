@@ -256,7 +256,11 @@ export function generateFloor(
 
   const placeProp = (x: number, y: number, kind: PropKind, destructible = false, hp = 40) => {
     const t = getTile(x, y);
-    if (t !== 'floor' && t !== 'floor_pebble') return;
+    const validTile =
+      t === 'floor' ||
+      t === 'floor_pebble' ||
+      (kind === 'minecart' && (t === 'rail_h' || t === 'rail_v'));
+    if (!validTile) return;
     if (isOccupied(x, y)) return;
     props.push({
       id: nextPropId++,
@@ -298,8 +302,10 @@ export function generateFloor(
       placePillar(9, height - 6);
       placePillar(width - 10, height - 6);
       placeProp(5, 8, 'fence');
+      placeProp(6, 8, 'fence');
       placeProp(7, 8, 'fence');
       placeProp(width - 8, 8, 'fence');
+      placeProp(width - 7, 8, 'fence');
       placeProp(width - 6, 8, 'fence');
     } else if (layout === 'boss_throne') {
       // Grand crimson throne room with long colonnade & central rail/carpet spine
@@ -309,7 +315,8 @@ export function generateFloor(
         placePillar(px, 11);
         placePillar(px, 15);
       }
-      for (let ry = 7; ry <= 13; ry++) {
+      for (let ry = 5; ry <= 14; ry++) {
+        setTile(Math.floor(width / 2) - 1, ry, 'floor_hatch');
         setTile(Math.floor(width / 2), ry, 'floor_hatch');
       }
       placeProp(4, 6, 'gravestone');
@@ -486,16 +493,18 @@ export function generateFloor(
         setTile(12, ry, 'rail_v');
         setTile(17, ry, 'rail_v');
       }
-      // Side branch rails
-      for (let rx = 4; rx <= 11; rx++) setTile(rx, 11, 'rail_h');
-      for (let rx = 18; rx <= 25; rx++) setTile(rx, 11, 'rail_h');
+      // Separate straight east-west ore spurs with clean ends (no broken T-junctions)
+      for (let rx = 3; rx <= 8; rx++) setTile(rx, 11, 'rail_h');
+      for (let rx = 21; rx <= 26; rx++) setTile(rx, 11, 'rail_h');
 
       placeProp(5, 11, 'minecart');
       placeProp(24, 11, 'minecart');
       placeProp(11, 18, 'table');
       placeProp(12, 18, 'stool');
-      placeProp(3, 7, 'fence');
-      placeProp(26, 7, 'fence');
+      placeProp(3, 13, 'fence');
+      placeProp(4, 13, 'fence');
+      placeProp(25, 13, 'fence');
+      placeProp(26, 13, 'fence');
 
       chestSpots = [
         [3, 6],
@@ -522,6 +531,8 @@ export function generateFloor(
       placeProp(9, 18, 'table');
       placeProp(10, 18, 'stool');
       placeProp(12, 9, 'fence');
+      placeProp(13, 9, 'fence');
+      placeProp(16, 9, 'fence');
       placeProp(17, 9, 'fence');
 
       chestSpots = [
@@ -583,8 +594,12 @@ export function generateFloor(
       placePillar(23, 5);
 
       placeProp(9, 14, 'fence');
+      placeProp(10, 14, 'fence');
+      placeProp(11, 14, 'fence');
       placeProp(12, 14, 'fence');
       placeProp(17, 14, 'fence');
+      placeProp(18, 14, 'fence');
+      placeProp(19, 14, 'fence');
       placeProp(20, 14, 'fence');
 
       chestSpots = [
@@ -816,40 +831,85 @@ export function generateFloor(
     }
   }
 
-  // Convert any earth tile directly north of a floor tile into stone masonry walls!
+  // Convert any earth tile directly north of a floor tile into oriented stone masonry walls!
+  const isSouthWalkableForWall = (t: TileKind): boolean =>
+    t === 'floor' ||
+    t === 'floor_pebble' ||
+    t === 'floor_hatch' ||
+    t === 'rail_h' ||
+    t === 'rail_v' ||
+    t === 'rail_tl' ||
+    t === 'rail_tr' ||
+    t === 'rail_bl' ||
+    t === 'rail_br';
+
+  const placedFountains: { x: number; y: number }[] = [];
+  const fountainColsByRow = new Map<number, number[]>();
+  const bannerColsByRow = new Map<number, number[]>();
+  const isFarFromCols = (map: Map<number, number[]>, y: number, x: number, minDist: number) => {
+    const arr = map.get(y);
+    if (!arr) return true;
+    return arr.every((cx) => Math.abs(cx - x) >= minDist);
+  };
+  const isFarFromFountains = (x: number, y: number, minDist: number) =>
+    placedFountains.every((f) => Math.hypot(f.x - x, f.y - y) >= minDist);
+  const recordCol = (map: Map<number, number[]>, y: number, x: number) => {
+    const arr = map.get(y) ?? [];
+    arr.push(x);
+    map.set(y, arr);
+  };
+
   for (let y = 0; y < height - 1; y++) {
     for (let x = 0; x < width; x++) {
       const curr = getTile(x, y);
       const south = getTile(x, y + 1);
-      const isSouthFloor =
-        south === 'floor' ||
-        south === 'floor_pebble' ||
-        south === 'floor_hatch' ||
-        south === 'rail_h' ||
-        south === 'rail_v' ||
-        south === 'rail_tl' ||
-        south === 'rail_tr' ||
-        south === 'rail_bl' ||
-        south === 'rail_br';
-      if (curr === 'earth' && isSouthFloor) {
+      if (curr === 'earth' && isSouthWalkableForWall(south)) {
+        const nearDoor =
+          y === exitDoorTile.ty &&
+          x >= exitDoorTile.tx - 2 &&
+          x <= exitDoorTile.tx + 3;
+        const canFountain =
+          !nearDoor &&
+          y >= 2 &&
+          x >= 1 &&
+          x < width - 1 &&
+          getTile(x, y - 1) === 'earth' &&
+          getTile(x, y - 2) === 'earth' &&
+          getTile(x - 1, y - 1) === 'earth' &&
+          getTile(x + 1, y - 1) === 'earth' &&
+          isSouthWalkableForWall(getTile(x - 1, y + 1)) &&
+          isSouthWalkableForWall(getTile(x + 1, y + 1)) &&
+          (south === 'floor' || south === 'floor_pebble') &&
+          !isOccupied(x, y + 1) &&
+          isFarFromFountains(x, y, 4.2) &&
+          isFarFromCols(bannerColsByRow, y, x, 2);
+        const canBanner =
+          !nearDoor &&
+          isFarFromCols(bannerColsByRow, y, x, 3) &&
+          isFarFromCols(fountainColsByRow, y, x, 2);
+
         const roll = rng();
-        if (roll < 0.16) {
+        if (canBanner && roll < 0.24) {
           setTile(x, y, 'wall_banner');
+          recordCol(bannerColsByRow, y, x);
           torchPositions.push({
             x: (x + 0.5) * WORLD_TILE,
             y: (y + 0.7) * WORLD_TILE,
             color: '#feae34',
           });
-        } else if (roll < 0.25 && y > 0 && getTile(x, y - 1) === 'earth') {
+        } else if (canFountain && roll < 0.42) {
           setTile(x, y - 1, 'wall_fountain_top');
           setTile(x, y, 'wall_fountain_mid');
           setTile(x, y + 1, 'floor_basin');
+          markOccupied(x, y + 1);
+          recordCol(fountainColsByRow, y, x);
+          placedFountains.push({ x, y });
           torchPositions.push({
             x: (x + 0.5) * WORLD_TILE,
             y: (y + 1.0) * WORLD_TILE,
             color: '#3ee09c',
           });
-        } else if (roll < 0.36) {
+        } else if (roll < 0.52 && !nearDoor) {
           setTile(x, y, 'wall_grate');
         } else {
           setTile(x, y, 'wall');
@@ -874,7 +934,11 @@ export function generateFloor(
     }
   }
 
-  if (exitDoorTile.tx - 1 >= 0 && getTile(exitDoorTile.tx - 1, exitDoorTile.ty) === 'wall') {
+  if (
+    exitDoorTile.tx - 1 >= 0 &&
+    (getTile(exitDoorTile.tx - 1, exitDoorTile.ty) === 'wall' ||
+      getTile(exitDoorTile.tx - 1, exitDoorTile.ty) === 'wall_grate')
+  ) {
     setTile(exitDoorTile.tx - 1, exitDoorTile.ty, 'wall_banner');
     torchPositions.push({
       x: (exitDoorTile.tx - 0.5) * WORLD_TILE,
@@ -882,7 +946,11 @@ export function generateFloor(
       color: '#feae34',
     });
   }
-  if (exitDoorTile.tx + 2 < width && getTile(exitDoorTile.tx + 2, exitDoorTile.ty) === 'wall') {
+  if (
+    exitDoorTile.tx + 2 < width &&
+    (getTile(exitDoorTile.tx + 2, exitDoorTile.ty) === 'wall' ||
+      getTile(exitDoorTile.tx + 2, exitDoorTile.ty) === 'wall_grate')
+  ) {
     setTile(exitDoorTile.tx + 2, exitDoorTile.ty, 'wall_banner');
     torchPositions.push({
       x: (exitDoorTile.tx + 2.5) * WORLD_TILE,
